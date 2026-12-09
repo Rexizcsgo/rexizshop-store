@@ -1,0 +1,327 @@
+import { db, getSetting, setSetting } from './db.js';
+
+const CDRAGON_COMPANIONS_URL =
+  'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/companions.json';
+const CDRAGON_ASSET_BASE =
+  'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/';
+
+export function normalizeChibiName(name = '') {
+  return String(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9ก-๙]+/g, ' ')
+    .trim();
+}
+
+function toCdragonUrl(loadoutsIcon = '') {
+  if (!loadoutsIcon) return '';
+  if (/^https?:\/\//i.test(loadoutsIcon)) return loadoutsIcon;
+  const cleaned = loadoutsIcon
+    .replace(/^\/?lol-game-data\/assets\//i, '')
+    .replace(/^\/+/, '')
+    .toLowerCase();
+  return `${CDRAGON_ASSET_BASE}${cleaned}`;
+}
+
+/**
+ * Fetches all official TFT Mythic-only Chibis (excluding Prestige) from CommunityDragon.
+ * Preserves existing stock / price / note columns synced from Google Sheets.
+ */
+export async function syncRiotMythicChibis() {
+  const res = await fetch(CDRAGON_COMPANIONS_URL, {
+    headers: { 'User-Agent': 'Rexizshop-Store/1.0' },
+  });
+  if (!res.ok) {
+    throw new Error(`ดึงข้อมูล Riot CommunityDragon ไม่สำเร็จ (HTTP ${res.status})`);
+  }
+  const companions = await res.json();
+  if (!Array.isArray(companions)) {
+    throw new Error('รูปแบบข้อมูล companions.json ไม่ถูกต้อง');
+  }
+
+  // Filter strictly for Mythic-only Chibis (exclude Base, Prestige, and Exalted).
+  // Note: On newer TFT patches Riot leaves new Mythic Chibis as rarity="Default" in companions.json,
+  // so we identify Mythic Chibis as all level-1 non-base, non-Prestige, non-Exalted Chibi skins.
+  const seenNames = new Set();
+  const mythicChibis = [];
+
+  for (const item of companions) {
+    const name = String(item?.name || '').trim();
+    const species = String(item?.speciesName || '').trim();
+    const icon = String(item?.loadoutsIcon || '').trim();
+    const level = Number(item?.level || 1);
+
+    if (!name || !icon) continue;
+    const nameLower = name.toLowerCase();
+    const speciesLower = species.toLowerCase();
+    const iconLower = icon.toLowerCase();
+
+    // Must be Chibi
+    const isChibi = nameLower.includes('chibi') || speciesLower.includes('chibi');
+    if (!isChibi) continue;
+
+    // Exclude unreleased FPO placeholder entries (real released TFT avatars live under /loadouts/companions/)
+    if (!iconLower.includes('/loadouts/companions/')) continue;
+
+    // Exclude Base Chibis (e.g. "Chibi Jinx" / "_base_" icon)
+    const isBase =
+      (speciesLower && nameLower === `chibi ${speciesLower}`) ||
+      iconLower.includes('_base_');
+    if (isBase) continue;
+
+    // Exclude Prestige & Exalted (Mythic only)
+    if (nameLower.includes('prestige') || nameLower.includes('exalted')) continue;
+
+    // Prefer level 1 / deduplicate by normalized name
+    if (level > 1) continue;
+    const norm = normalizeChibiName(name);
+    if (seenNames.has(norm)) continue;
+    seenNames.add(norm);
+
+    const id = String(item.contentId || item.itemId || norm);
+    mythicChibis.push({
+      id,
+      name,
+      normalized_name: norm,
+      avatar_url: toCdragonUrl(icon),
+    });
+  }
+
+  const now = new Date().toISOString();
+  const upsert = db.prepare(`
+    INSERT INTO tft_chibis (id, name, normalized_name, avatar_url, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      normalized_name = excluded.normalized_name,
+      avatar_url = excluded.avatar_url,
+      updated_at = excluded.updated_at
+  `);
+
+  db.exec('BEGIN');
+  try {
+    // Clean up any previously synced unreleased FPO placeholder entries (non-/loadouts/companions/)
+    db.prepare(
+      "DELETE FROM tft_chibis WHERE avatar_url LIKE '%raw.communitydragon.org%' AND avatar_url NOT LIKE '%/loadouts/companions/%'"
+    ).run();
+    for (const c of mythicChibis) {
+      upsert.run(c.id, c.name, c.normalized_name, c.avatar_url, now);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  setSetting('tft_last_riot_sync', now);
+  return { count: mythicChibis.length, synced_at: now };
+}
+
+/**
+ * RFC-4180 compliant CSV parser supporting quotes, commas in quotes, and UTF-8 BOM.
+ */
+export function parseCsv(text = '') {
+  const cleaned = String(text).replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    const next = cleaned[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field.trim());
+        field = '';
+      } else if (ch === '\r' && next === '\n') {
+        row.push(field.trim());
+        rows.push(row);
+        row = [];
+        field = '';
+        i++;
+      } else if (ch === '\n' || ch === '\r') {
+        row.push(field.trim());
+        rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.trim());
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((cell) => cell !== ''));
+}
+
+function isTruthyStock(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if (!s) return false;
+  if (['true', '1', 'yes', 'y', 'on', 'ok', 'มี', 'มีของ', 'ว่าง', 'in stock', 'available', '✓', '✔', 'x'].includes(s)) {
+    return true;
+  }
+  const num = Number(s);
+  return Number.isFinite(num) && num > 0;
+}
+
+function parsePrice(val) {
+  const digits = String(val || '').replace(/[^\d]/g, '');
+  if (!digits) return null;
+  const n = parseInt(digits, 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Syncs TFT Mythic Chibi stock/price/note from a published Google Sheet CSV URL.
+ */
+export async function syncGoogleSheet(overrideUrl) {
+  const csvUrl = (overrideUrl ?? getSetting('tft_sheet_csv_url', '')).trim();
+  if (!csvUrl) {
+    throw new Error('ยังไม่ได้ตั้งค่าลิงก์ Google Sheet CSV');
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(csvUrl);
+  } catch {
+    throw new Error('รูปแบบลิงก์ Google Sheet CSV ไม่ถูกต้อง');
+  }
+  const allowedHosts = ['docs.google.com', 'sheets.googleapis.com'];
+  const isGoogleUserContent = parsedUrl.hostname.endsWith('.googleusercontent.com');
+  if (
+    parsedUrl.protocol !== 'https:' ||
+    (!allowedHosts.includes(parsedUrl.hostname) && !isGoogleUserContent)
+  ) {
+    throw new Error('อนุญาตเฉพาะลิงก์ HTTPS จาก docs.google.com เท่านั้น');
+  }
+
+  const res = await fetch(csvUrl, {
+    headers: { 'User-Agent': 'Rexizshop-Store/1.0' },
+  });
+  if (!res.ok) {
+    throw new Error(`ดึงข้อมูล Google Sheet ไม่สำเร็จ (HTTP ${res.status})`);
+  }
+  const csvText = await res.text();
+  const rows = parseCsv(csvText);
+  if (rows.length < 2) {
+    throw new Error('ไฟล์ Google Sheet ไม่มีข้อมูล (ต้องมีแถวหัวตารางและข้อมูลอย่างน้อย 1 แถว)');
+  }
+
+  const headers = rows[0].map((h) => h.toLowerCase().trim());
+  const findCol = (candidates, fallback) => {
+    const idx = headers.findIndex((h) => candidates.some((c) => h.includes(c)));
+    return idx >= 0 ? idx : fallback;
+  };
+
+  const nameIdx = findCol(['chibi', 'name', 'ชื่อ'], 0);
+  const stockIdx = findCol(['stock', 'มีของ', 'สถานะ', 'status', 'available'], 1);
+  const priceIdx = findCol(['price', 'ราคา'], 2);
+  const installIdx = findCol(['installment', 'ผ่อน'], 3);
+  const noteIdx = findCol(['note', 'หมายเหตุ', 'เซิร์ฟ', 'server'], 4);
+  const imageIdx = findCol(['image', 'avatar', 'img', 'รูป'], -1);
+
+  const existing = db.prepare('SELECT id, normalized_name FROM tft_chibis').all();
+  const byNorm = new Map(existing.map((r) => [r.normalized_name, r.id]));
+
+  const now = new Date().toISOString();
+  const resetAll = db.prepare('UPDATE tft_chibis SET in_stock = 0');
+  const updateOne = db.prepare(`
+    UPDATE tft_chibis
+    SET in_stock = ?, price_cash = ?, installment_text = ?, note = ?,
+        avatar_url = COALESCE(NULLIF(?, ''), avatar_url),
+        updated_at = ?
+    WHERE id = ?
+  `);
+  const insertCustom = db.prepare(`
+    INSERT OR REPLACE INTO tft_chibis (id, name, normalized_name, avatar_url, in_stock, price_cash, installment_text, note, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  let matched = 0;
+  let inStockCount = 0;
+  let unmatched = [];
+
+  db.exec('BEGIN');
+  try {
+    resetAll.run();
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i];
+      const rawName = r[nameIdx] || '';
+      if (!rawName) continue;
+      const norm = normalizeChibiName(rawName);
+      const chibiId = byNorm.get(norm);
+      const inStock = isTruthyStock(r[stockIdx]) ? 1 : 0;
+      const price = priceIdx < r.length ? parsePrice(r[priceIdx]) : null;
+      const installmentText = installIdx < r.length ? String(r[installIdx] || '').trim() : '';
+      const note = noteIdx < r.length ? String(r[noteIdx] || '').trim() : '';
+      const customImg =
+        imageIdx >= 0 && imageIdx < r.length ? String(r[imageIdx] || '').trim() : '';
+
+      if (!chibiId) {
+        if (customImg && /^https?:\/\//i.test(customImg)) {
+          const customId = `custom-${norm.replace(/\s+/g, '-')}`;
+          insertCustom.run(customId, rawName, norm, customImg, inStock, price, installmentText, note, now);
+          matched++;
+          if (inStock) inStockCount++;
+        } else {
+          unmatched.push(rawName);
+        }
+        continue;
+      }
+
+      updateOne.run(inStock, price, installmentText, note, customImg, now, chibiId);
+      matched++;
+      if (inStock) inStockCount++;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  setSetting('tft_last_sheet_sync', now);
+  return {
+    total_rows: rows.length - 1,
+    matched,
+    in_stock: inStockCount,
+    unmatched: unmatched.slice(0, 20),
+    synced_at: now,
+  };
+}
+
+export function generateSheetTemplateCsv() {
+  const rows = db
+    .prepare('SELECT name, in_stock, price_cash, installment_text, note FROM tft_chibis ORDER BY name ASC')
+    .all();
+  const escape = (v) => {
+    const s = String(v ?? '');
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = ['Chibi Name,In Stock,Price,Installment,Note'];
+  for (const r of rows) {
+    lines.push(
+      [
+        escape(r.name),
+        r.in_stock ? 'TRUE' : 'FALSE',
+        r.price_cash ?? '',
+        escape(r.installment_text || ''),
+        escape(r.note || ''),
+      ].join(',')
+    );
+  }
+  return '\uFEFF' + lines.join('\r\n');
+}
