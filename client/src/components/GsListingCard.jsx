@@ -20,9 +20,11 @@ export default function GsListingCard({ listing, minInstallmentPrice, onSelect }
       type="button"
       onClick={() => onSelect(listing)}
       className={`group relative flex flex-col overflow-hidden rounded-2xl border text-left transition-all duration-200 ${
-        isMutedCard
-          ? 'border-slate-800/80 bg-[#0b101b]/70 opacity-65 grayscale hover:opacity-85'
-          : 'border-slate-800 bg-[#0e1526] hover:-translate-y-1 hover:border-cyan-500/60 hover:shadow-xl hover:shadow-cyan-950/40'
+        isSold
+          ? 'border-rose-500/35 bg-[#0c111d] hover:border-rose-400/60'
+          : isReserved
+            ? 'border-amber-400/35 bg-[#0d1322] hover:border-amber-400/70'
+            : 'border-slate-800 bg-[#0e1526] hover:-translate-y-1 hover:border-cyan-500/60 hover:shadow-xl hover:shadow-cyan-950/40'
       }`}
     >
       {/* Portrait 4:5 Poster Frame */}
@@ -32,7 +34,9 @@ export default function GsListingCard({ listing, minInstallmentPrice, onSelect }
             src={cover}
             alt={listing.title}
             loading="lazy"
-            className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
+            className={`h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03] ${
+              isMutedCard ? 'grayscale opacity-65' : ''
+            }`}
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-slate-600">
@@ -43,47 +47,49 @@ export default function GsListingCard({ listing, minInstallmentPrice, onSelect }
 
         {/* Top Badges */}
         <div className="absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="rounded-lg bg-black/75 px-2 py-0.5 font-display text-xs font-bold text-amber-300 backdrop-blur-md border border-amber-400/30">
+          <span className="rounded-lg bg-black/80 px-2.5 py-0.5 font-display text-xs font-bold text-amber-300 backdrop-blur-md border border-amber-400/40">
             {listing.code}
           </span>
           {listing.rank_label && (
-            <span className="rounded-lg bg-black/75 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 backdrop-blur-md border border-cyan-400/25">
+            <span className="rounded-lg bg-black/80 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 backdrop-blur-md border border-cyan-400/30">
               {listing.rank_label}
             </span>
           )}
         </div>
 
-        {/* Status Pill Top Right */}
+        {/* Status Pill Top Right — vibrant & larger */}
         <div className="absolute right-2.5 top-2.5">
           {listing.status === 'available' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/90 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 shadow">
-              <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />
-              ว่าง
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1 font-display text-xs sm:text-[13px] font-extrabold text-slate-950 shadow-lg shadow-emerald-500/40 ring-1 ring-emerald-200/70">
+              <span className="h-2 w-2 rounded-full bg-slate-950" />
+              พร้อมขาย
             </span>
           )}
           {isReserved && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/95 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 shadow">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3 py-1 font-display text-xs sm:text-[13px] font-extrabold text-slate-950 shadow-lg shadow-amber-400/50 ring-1 ring-amber-100/80">
+              <span className="h-2 w-2 rounded-full bg-slate-950" />
               กำลังผ่อน
             </span>
           )}
           {isSold && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-700/95 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 shadow">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3 py-1 font-display text-xs sm:text-[13px] font-extrabold text-white shadow-lg shadow-rose-600/50 ring-1 ring-rose-300/70">
+              <span className="h-2 w-2 rounded-full bg-white" />
               ขายแล้ว
             </span>
           )}
         </div>
 
-        {/* Sold / Reserved Stamp Overlay */}
+        {/* Sold / Reserved Vibrant Stamp Overlay */}
         {isSold && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-            <span className="-rotate-12 rounded-xl border-2 border-slate-300/70 bg-black/70 px-5 py-1.5 font-display text-xl font-extrabold tracking-widest text-slate-200">
+          <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+            <span className="-rotate-12 rounded-xl border-2 border-rose-500 bg-rose-950/90 px-5 py-2 font-display text-xl sm:text-2xl font-extrabold tracking-widest text-rose-300 shadow-xl shadow-rose-600/40">
               ขายแล้ว
             </span>
           </div>
         )}
         {isReserved && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-            <span className="-rotate-12 rounded-xl border-2 border-slate-300/70 bg-black/70 px-5 py-1.5 font-display text-lg font-extrabold tracking-wider text-slate-200">
+          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+            <span className="-rotate-12 rounded-xl border-2 border-amber-400 bg-amber-950/90 px-5 py-2 font-display text-xl sm:text-2xl font-extrabold tracking-wider text-amber-300 shadow-xl shadow-amber-500/40">
               กำลังผ่อน
             </span>
           </div>

@@ -25,7 +25,7 @@ export default function Navbar({
     },
     {
       id: 'tft',
-      label: 'TFT Mythic Chibi',
+      label: 'Teamfight Tactics',
       imgIcon: TFT_ICON_URL,
       badge: tftInStockCount,
       disabled: false,

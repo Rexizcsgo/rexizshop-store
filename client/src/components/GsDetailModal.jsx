@@ -207,18 +207,18 @@ export default function GsDetailModal({
                     </div>
                     <div className="flex items-center gap-2">
                       {listing.status === 'available' && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-300 border border-emerald-500/40">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> พร้อมขาย (ว่าง)
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 font-display text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/35">
+                          <CheckCircle2 className="h-4 w-4" /> พร้อมขาย
                         </span>
                       )}
                       {isReserved && (
-                        <span className="rounded-full bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-300 border border-amber-500/40">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3.5 py-1.5 font-display text-sm font-extrabold text-slate-950 shadow-lg shadow-amber-400/40">
                           กำลังผ่อน
                         </span>
                       )}
                       {isSold && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-700/60 px-3 py-1 text-xs font-bold text-slate-300 border border-slate-600">
-                          <Ban className="h-3.5 w-3.5" /> ขายแล้ว
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-1.5 font-display text-sm font-extrabold text-white shadow-lg shadow-rose-600/40">
+                          <Ban className="h-4 w-4" /> ขายแล้ว
                         </span>
                       )}
                     </div>
@@ -250,11 +250,6 @@ export default function GsDetailModal({
                           <span>
                             ดอกเบี้ยเดือนละ:{' '}
                             <strong>{formatBaht(listing.installment_interest)}</strong>
-                          </span>
-                        )}
-                        {listing.installment_max_months != null && (
-                          <span>
-                            สูงสุด: <strong>{listing.installment_max_months} เดือน</strong>
                           </span>
                         )}
                       </div>

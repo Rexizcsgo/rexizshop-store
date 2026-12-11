@@ -271,12 +271,12 @@ export default function StorefrontPage() {
                   <div className="flex items-center gap-3 min-w-0">
                     <img
                       src={TFT_ICON_URL}
-                      alt="TFT Mythic Chibi"
+                      alt="Teamfight Tactics"
                       className="h-12 w-12 shrink-0 rounded-2xl object-cover border border-cyan-400/40 bg-white shadow-md"
                     />
                     <div className="min-w-0">
                       <div className="font-display text-base font-bold text-white group-hover:text-cyan-300 transition truncate">
-                        TFT Mythic Chibi
+                        Teamfight Tactics
                       </div>
                       <div className="text-[11px] text-slate-400 line-clamp-1">
                         เช็กสต็อกจิบิ Mythic อัปเดตตรงจากชีต
@@ -559,7 +559,7 @@ export default function StorefrontPage() {
               <div className="flex items-center gap-2.5">
                 <Sparkles className="h-5 w-5 text-cyan-400" />
                 <h2 className="font-display text-xl font-bold text-white">
-                  TFT Mythic Chibi
+                  Teamfight Tactics (TFT)
                 </h2>
                 <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300 border border-emerald-500/30">
                   มีของ {tftStats.in_stock} / {tftStats.total} ตัว

@@ -20,6 +20,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Lock,
+  ArrowUpDown,
+  Search,
 } from 'lucide-react';
 import { api, getAdminToken, setAdminToken, formatBaht } from '../api.js';
 
@@ -62,6 +64,8 @@ export default function AdminPage() {
   // Listings
   const [listings, setListings] = useState([]);
   const [loadingListings, setLoadingListings] = useState(false);
+  const [adminSort, setAdminSort] = useState('id_desc'); // id_desc | id_asc | price_asc | price_desc | status
+  const [adminSearch, setAdminSearch] = useState('');
 
   // Editor
   const [form, setForm] = useState(EMPTY_FORM);
@@ -710,33 +714,89 @@ export default function AdminPage() {
 
       <main className="mx-auto max-w-6xl px-3 sm:px-6 py-5">
         {/* ==================== TAB 1: LISTINGS ==================== */}
-        {tab === 'listings' && (
+        {tab === 'listings' && (() => {
+          const extractNum = (code) => {
+            const m = String(code || '').match(/(\d+)/);
+            return m ? parseInt(m[1], 10) : 0;
+          };
+          const statusRank = { available: 0, reserved: 1, sold: 2 };
+          const q = adminSearch.trim().toLowerCase();
+          const displayedListings = listings
+            .filter(
+              (it) =>
+                !q ||
+                String(it.code || '').toLowerCase().includes(q) ||
+                String(it.title || '').toLowerCase().includes(q)
+            )
+            .sort((a, b) => {
+              if (adminSort === 'id_asc') return extractNum(a.code) - extractNum(b.code);
+              if (adminSort === 'id_desc') return extractNum(b.code) - extractNum(a.code);
+              if (adminSort === 'price_asc') return (Number(a.price_cash) || 0) - (Number(b.price_cash) || 0);
+              if (adminSort === 'price_desc') return (Number(b.price_cash) || 0) - (Number(a.price_cash) || 0);
+              // status sort
+              const sd = (statusRank[a.status] ?? 2) - (statusRank[b.status] ?? 2);
+              if (sd !== 0) return sd;
+              return extractNum(b.code) - extractNum(a.code);
+            });
+
+          return (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-lg font-bold text-white">
-                รายการ Golden Spatula ({listings.length})
+                รายการ Golden Spatula ({displayedListings.length})
               </h2>
-              <button
-                type="button"
-                onClick={startNewListing}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow hover:brightness-110"
-              >
-                <Plus className="h-4 w-4" />
-                เพิ่มไอดีใหม่
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 min-w-[150px] sm:w-48">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={adminSearch}
+                    onChange={(e) => setAdminSearch(e.target.value)}
+                    placeholder="ค้นหารหัส (GS0065)..."
+                    className="w-full rounded-xl border border-slate-800 bg-slate-900 py-2 pl-8 pr-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-500"
+                  />
+                </div>
+
+                <div className="relative inline-flex items-center">
+                  <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-cyan-400" />
+                  <select
+                    value={adminSort}
+                    onChange={(e) => setAdminSort(e.target.value)}
+                    className="rounded-xl border border-slate-800 bg-slate-900 py-2 pl-8 pr-3 text-xs font-semibold text-slate-200 outline-none focus:border-cyan-500"
+                  >
+                    <option value="id_desc">รหัส: ใหม่ → เก่า (ID มาก → น้อย)</option>
+                    <option value="id_asc">รหัส: เก่า → ใหม่ (ID น้อย → มาก)</option>
+                    <option value="price_asc">ราคา: ต่ำ → สูง</option>
+                    <option value="price_desc">ราคา: สูง → ต่ำ</option>
+                    <option value="status">สถานะ (ว่าง → กำลังผ่อน → ขายแล้ว)</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={startNewListing}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow hover:brightness-110"
+                >
+                  <Plus className="h-4 w-4" />
+                  เพิ่มไอดีใหม่
+                </button>
+              </div>
             </div>
 
             {loadingListings ? (
               <div className="flex justify-center py-14">
                 <Loader2 className="h-6 w-6 animate-spin text-cyan-400" />
               </div>
-            ) : listings.length === 0 ? (
+            ) : displayedListings.length === 0 ? (
               <div className="rounded-2xl border border-slate-800 bg-[#0d1424] py-14 text-center text-sm text-slate-400">
-                ยังไม่มีไอดี Golden Spatula — กดปุ่ม &quot;เพิ่มไอดีใหม่&quot; เพื่ออัปโหลดรูปและ handoff.json ได้เลย
+                {adminSearch
+                  ? 'ไม่พบไอดีที่ค้นหา'
+                  : 'ยังไม่มีไอดี Golden Spatula — กดปุ่ม "เพิ่มไอดีใหม่" เพื่ออัปโหลดรูปและ handoff.json ได้เลย'}
               </div>
             ) : (
               <div className="space-y-3">
-                {listings.map((item) => (
+                {displayedListings.map((item) => (
                   <div
                     key={item.id}
                     className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border p-3.5 transition ${
@@ -830,7 +890,8 @@ export default function AdminPage() {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* ==================== TAB 2: ADD / EDIT GS LISTING ==================== */}
         {tab === 'editor' && (
