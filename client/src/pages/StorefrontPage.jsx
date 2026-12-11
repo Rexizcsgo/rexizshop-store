@@ -16,6 +16,7 @@ import {
   X,
   HelpCircle,
   ChevronDown,
+  FileText,
 } from 'lucide-react';
 import { api } from '../api.js';
 import Navbar, { GS_ICON_URL, TFT_ICON_URL, ROBLOX_ICON_URL } from '../components/Navbar.jsx';
@@ -322,7 +323,7 @@ export default function StorefrontPage() {
         {(activeTab === 'all' || activeTab === 'golden_spatula') && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <img
                   src={GS_ICON_URL}
                   alt="Golden Spatula"
@@ -334,6 +335,17 @@ export default function StorefrontPage() {
                 <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
                   {filteredAndSortedGs.length} รายการ
                 </span>
+                {settings?.contract_site_url && (
+                  <a
+                    href={settings.contract_site_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-400/15 px-3 py-1.5 font-display text-xs font-bold text-amber-300 transition hover:bg-amber-400/25 hover:border-amber-300"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    ตัวอย่างสัญญาผ่อน
+                  </a>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
