@@ -22,6 +22,8 @@ import {
   Lock,
   ArrowUpDown,
   Search,
+  Layers,
+  X,
 } from 'lucide-react';
 import { api, getAdminToken, setAdminToken, formatBaht } from '../api.js';
 
@@ -66,6 +68,12 @@ export default function AdminPage() {
   const [loadingListings, setLoadingListings] = useState(false);
   const [adminSort, setAdminSort] = useState('id_desc'); // id_desc | id_asc | price_asc | price_desc | status
   const [adminSearch, setAdminSearch] = useState('');
+
+  // Bulk Add modal
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkFiles, setBulkFiles] = useState([]); // Array<{ file, kind: 'image'|'info'|'price'|'unknown', code, price }>
+  const [bulkImporting, setBulkImporting] = useState(false);
+  const [bulkReport, setBulkReport] = useState(null);
 
   // Editor
   const [form, setForm] = useState(EMPTY_FORM);
@@ -252,6 +260,73 @@ export default function AdminPage() {
     setPriceJsonText('');
     setUploadedPriceFileName('');
     setTab('editor');
+  };
+
+  const detectClientCode = (filename = '') => {
+    const base = String(filename).split(/[\\/]/).pop() || '';
+    const exported = base.match(/^(\d{6,10})_([A-Za-z]*\d+)exported\./i);
+    if (exported) {
+      const rawId = exported[2].toUpperCase();
+      return {
+        code: rawId.startsWith('GS') ? rawId : `GS${rawId.padStart(4, '0')}`,
+        price: parseInt(exported[1], 10),
+      };
+    }
+    const gs = base.match(/GS#?(\d{2,6})/i);
+    if (gs) return { code: `GS${gs[1].padStart(4, '0')}`, price: null };
+    const num = base.match(/(?:^|[_\-\s])(\d{3,4})(?:\D|$)/);
+    if (num) return { code: `GS${num[1].padStart(4, '0')}`, price: null };
+    return { code: null, price: null };
+  };
+
+  const handleBulkFilesSelected = async (e, hintKind) => {
+    const picked = Array.from(e.target.files || []);
+    if (!picked.length) return;
+    const entries = [];
+    for (const file of picked) {
+      if (file.type.startsWith('image/') || hintKind === 'image') {
+        const det = detectClientCode(file.name);
+        entries.push({ file, kind: 'image', code: det.code, price: det.price });
+      } else {
+        let code = detectClientCode(file.name).code;
+        let kind = hintKind || 'unknown';
+        let price = null;
+        try {
+          const parsed = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+          if (parsed?.account) code = String(parsed.account).trim().toUpperCase();
+          if (Array.isArray(parsed?.items) && typeof parsed?.steps === 'object') {
+            kind = 'info';
+          } else if (parsed?.listing || 'price_cash' in (parsed || {}) || /^price_/i.test(file.name)) {
+            kind = 'price';
+            const src = parsed?.listing || parsed;
+            if (src?.price_cash != null) price = Number(src.price_cash);
+          }
+        } catch {
+          kind = 'unknown';
+        }
+        entries.push({ file, kind, code, price });
+      }
+    }
+    setBulkFiles((prev) => [...prev, ...entries]);
+    setBulkReport(null);
+    e.target.value = '';
+  };
+
+  const handleRunBulkImport = async () => {
+    if (!bulkFiles.length) return;
+    setBulkImporting(true);
+    setBulkReport(null);
+    try {
+      const res = await api.bulkImportListings(bulkFiles.map((x) => x.file));
+      setBulkReport(res);
+      showToast(`นำเข้าสำเร็จ: เพิ่มใหม่ ${res.inserted} ไอดี • อัปเดต ${res.updated} ไอดี`);
+      setBulkFiles([]);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setBulkImporting(false);
+    }
   };
 
   const startEditListing = (item) => {
@@ -772,6 +847,18 @@ export default function AdminPage() {
                     <option value="status">สถานะ (ว่าง → กำลังผ่อน → ขายแล้ว)</option>
                   </select>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkReport(null);
+                    setBulkOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-400/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400/25"
+                >
+                  <Layers className="h-4 w-4" />
+                  นำเข้าหลายไอดี (Bulk Add)
+                </button>
 
                 <button
                   type="button"
@@ -1647,6 +1734,215 @@ export default function AdminPage() {
           </div>
         )}
       </main>
+
+      {/* ==================== BULK ADD MODAL ==================== */}
+      {bulkOpen && (() => {
+        const existingCodeSet = new Set(listings.map((l) => String(l.code || '').toUpperCase()));
+        const grouped = new Map();
+        const unmatchedFiles = [];
+        for (const entry of bulkFiles) {
+          if (!entry.code) {
+            unmatchedFiles.push(entry.file.name);
+            continue;
+          }
+          if (!grouped.has(entry.code)) {
+            grouped.set(entry.code, {
+              code: entry.code,
+              images: 0,
+              infos: 0,
+              hasPriceJson: false,
+              price: null,
+              isUpdate: existingCodeSet.has(entry.code),
+            });
+          }
+          const g = grouped.get(entry.code);
+          if (entry.kind === 'image') {
+            g.images++;
+            if (entry.price != null && g.price == null) g.price = entry.price;
+          } else if (entry.kind === 'info') {
+            g.infos++;
+          } else if (entry.kind === 'price') {
+            g.hasPriceJson = true;
+            if (entry.price != null) g.price = entry.price;
+          }
+        }
+        const previewRows = [...grouped.values()].sort((a, b) => b.code.localeCompare(a.code));
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-sm"
+            onClick={() => !bulkImporting && setBulkOpen(false)}
+          >
+            <div
+              className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#0d1424] shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-5 w-5 text-amber-400" />
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      นำเข้าหลายไอดีพร้อมกัน (Bulk Add)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      เลือกรูปโปสเตอร์ + INFO JSON + Price JSON หลายไฟล์พร้อมกัน ระบบจับคู่ตามรหัส GSXXXX อัตโนมัติ
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={bulkImporting}
+                  onClick={() => setBulkOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                {/* 3 Quick Pickers */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-cyan-500/50 bg-cyan-500/10 p-3.5 text-center hover:bg-cyan-500/15 transition">
+                    <Upload className="h-5 w-5 text-cyan-300" />
+                    <span className="text-xs font-bold text-cyan-200">1. เลือกรูปโปสเตอร์</span>
+                    <span className="text-[10px] text-slate-400">เลือกทีเดียวหลายใบได้</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      onChange={(e) => handleBulkFilesSelected(e, 'image')}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-amber-500/50 bg-amber-500/10 p-3.5 text-center hover:bg-amber-500/15 transition">
+                    <FileJson className="h-5 w-5 text-amber-300" />
+                    <span className="text-xs font-bold text-amber-200">2. เลือก INFO JSON</span>
+                    <span className="text-[10px] text-slate-400">GSXXXX.json / handoff.json</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".json,application/json"
+                      onChange={(e) => handleBulkFilesSelected(e, 'info')}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-500/50 bg-emerald-500/10 p-3.5 text-center hover:bg-emerald-500/15 transition">
+                    <FileJson className="h-5 w-5 text-emerald-300" />
+                    <span className="text-xs font-bold text-emerald-200">3. เลือก Price JSON</span>
+                    <span className="text-[10px] text-slate-400">price_GSXXXX.json</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".json,application/json"
+                      onChange={(e) => handleBulkFilesSelected(e, 'price')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {/* Preview Table */}
+                {previewRows.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-300">
+                        จับคู่ได้ทั้งหมด {previewRows.length} ไอดี ({bulkFiles.length} ไฟล์)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setBulkFiles([])}
+                        className="text-rose-400 hover:underline"
+                      >
+                        ล้างรายการที่เลือก
+                      </button>
+                    </div>
+                    <div className="max-h-60 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/80 divide-y divide-slate-800/80">
+                      {previewRows.map((r) => (
+                        <div
+                          key={r.code}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="rounded bg-amber-400/15 px-2 py-0.5 font-display font-bold text-amber-300">
+                              {r.code}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                r.isUpdate
+                                  ? 'bg-cyan-500/15 text-cyan-300'
+                                  : 'bg-emerald-500/15 text-emerald-300'
+                              }`}
+                            >
+                              {r.isUpdate ? 'อัปเดต' : 'สร้างใหม่'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className={r.images ? 'text-cyan-300' : 'text-slate-500'}>
+                              รูป: {r.images ? `✅ (${r.images})` : '—'}
+                            </span>
+                            <span className={r.infos ? 'text-amber-300' : 'text-slate-500'}>
+                              INFO: {r.infos ? `✅ (${r.infos})` : '—'}
+                            </span>
+                            <span className={r.hasPriceJson ? 'text-emerald-300' : 'text-slate-400'}>
+                              ราคา: {r.price != null ? formatBaht(r.price) : '—'}
+                              {r.hasPriceJson ? ' (JSON)' : ''}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {unmatchedFiles.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
+                    ไฟล์ที่ไม่พบรหัส GSXXXX ({unmatchedFiles.length}): {unmatchedFiles.join(', ')}
+                  </div>
+                )}
+
+                {bulkReport && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 text-xs text-emerald-200 space-y-1">
+                    <div className="font-bold">
+                      นำเข้าเสร็จสิ้น: สร้างใหม่ {bulkReport.inserted} ไอดี • อัปเดต {bulkReport.updated} ไอดี
+                    </div>
+                    {bulkReport.unmatched?.length > 0 && (
+                      <div className="text-amber-300">
+                        ข้ามไฟล์ที่จับคู่ไม่ได้: {bulkReport.unmatched.join(', ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-800 px-5 py-3.5">
+                <button
+                  type="button"
+                  disabled={bulkImporting}
+                  onClick={() => setBulkOpen(false)}
+                  className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  ปิด
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkImporting || previewRows.length === 0}
+                  onClick={handleRunBulkImport}
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2 font-display text-xs font-extrabold text-slate-950 shadow hover:brightness-110 disabled:opacity-45"
+                >
+                  {bulkImporting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
+                  นำเข้าทั้งหมด ({previewRows.length} ไอดี)
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

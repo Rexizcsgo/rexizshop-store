@@ -92,6 +92,11 @@ export const api = {
     if (rawJson) fd.append('raw_json', rawJson);
     return request('/api/admin/parse-handoff', { method: 'POST', auth: true, body: fd });
   },
+  bulkImportListings: async (fileList) => {
+    const fd = new FormData();
+    for (const f of fileList || []) fd.append('files', f);
+    return request('/api/admin/listings/bulk-import', { method: 'POST', auth: true, body: fd });
+  },
 
   // Admin TFT Sync
   syncRiotChibis: () => request('/api/admin/tft/sync-riot', { method: 'POST', auth: true }),

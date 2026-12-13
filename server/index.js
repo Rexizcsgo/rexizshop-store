@@ -111,6 +111,23 @@ const uploadJsonMemory = multer({
   },
 });
 
+const uploadBulkMemory = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 15 * 1024 * 1024, // 15 MB per file
+    files: 150,
+  },
+  fileFilter: (_req, file, cb) => {
+    const isImg = ALLOWED_IMAGE_MIMES.has(file.mimetype);
+    const isJson =
+      file.mimetype === 'application/json' ||
+      file.mimetype === 'text/plain' ||
+      /\.json$/i.test(file.originalname || '');
+    if (isImg || isJson) cb(null, true);
+    else cb(new Error(`ไม่รองรับไฟล์ ${file.originalname}`));
+  },
+});
+
 const publicApiLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 120,
@@ -548,6 +565,309 @@ app.post('/api/admin/listings', requireAdmin, (req, res) => {
   const created = db.prepare('SELECT * FROM listings WHERE id = ?').get(info.lastInsertRowid);
   res.status(201).json(serializeListing(created));
 });
+
+function detectBulkCodeFromFilename(filename = '') {
+  const base = String(filename).split(/[\\/]/).pop() || '';
+  const fromPoster = parsePosterFilename(base);
+  if (fromPoster.code) return { code: fromPoster.code.toUpperCase(), price: fromPoster.price };
+  const gsMatch = base.match(/GS#?(\d{2,6})/i);
+  if (gsMatch) return { code: `GS${gsMatch[1].padStart(4, '0')}`, price: null };
+  const numMatch = base.match(/(?:^|[_\-\s])(\d{3,4})(?:\D|$)/);
+  if (numMatch) return { code: `GS${numMatch[1].padStart(4, '0')}`, price: null };
+  return { code: null, price: null };
+}
+
+function detectBulkStatusFromFilename(filename = '') {
+  const base = String(filename);
+  if (base.includes('ขายแล้ว') || base.includes('ออกแล้ว')) return 'sold';
+  if (base.includes('ผ่อน') || base.includes('ติดผ่อน')) return 'reserved';
+  return 'available';
+}
+
+app.post(
+  '/api/admin/listings/bulk-import',
+  requireAdmin,
+  adminActionLimiter,
+  uploadBulkMemory.array('files', 150),
+  async (req, res) => {
+    try {
+      const files = req.files || [];
+      if (!files.length) {
+        return res.status(400).json({ error: 'กรุณาเลือกไฟล์รูปภาพหรือ JSON อย่างน้อย 1 ไฟล์' });
+      }
+
+      // Group files by normalized account code (GSXXXX)
+      const groups = new Map();
+      const unmatched = [];
+
+      const ensureGroup = (code) => {
+        const key = code.toUpperCase();
+        if (!groups.has(key)) {
+          groups.set(key, {
+            code: key,
+            images: [],
+            infoPayloads: [],
+            priceObj: null,
+            filenamePrice: null,
+            filenameStatus: 'available',
+          });
+        }
+        return groups.get(key);
+      };
+
+      for (const file of files) {
+        const isImg = ALLOWED_IMAGE_MIMES.has(file.mimetype);
+        if (isImg) {
+          const { code, price } = detectBulkCodeFromFilename(file.originalname);
+          if (!code) {
+            unmatched.push(file.originalname);
+            continue;
+          }
+          const g = ensureGroup(code);
+          g.images.push(file);
+          if (price !== null && g.filenamePrice === null) g.filenamePrice = price;
+          const st = detectBulkStatusFromFilename(file.originalname);
+          if (st !== 'available') g.filenameStatus = st;
+        } else {
+          // Parse JSON file (either INFO/handoff JSON or Price JSON)
+          let parsed;
+          try {
+            parsed = JSON.parse(file.buffer.toString('utf8').replace(/^\uFEFF/, ''));
+          } catch {
+            unmatched.push(`${file.originalname} (JSON เสีย)`);
+            continue;
+          }
+
+          const isHandoff = Array.isArray(parsed?.items) && typeof parsed?.steps === 'object';
+          const isPrice =
+            Boolean(parsed?.listing && typeof parsed.listing === 'object') ||
+            /^price_/i.test(file.originalname) ||
+            ('price_cash' in (parsed || {}));
+
+          const rawCode =
+            String(parsed?.account || parsed?.listing?.account || '').trim().toUpperCase() ||
+            detectBulkCodeFromFilename(file.originalname).code;
+
+          if (!rawCode) {
+            unmatched.push(file.originalname);
+            continue;
+          }
+          const g = ensureGroup(rawCode);
+          if (isHandoff) {
+            g.infoPayloads.push({ filename: file.originalname, data: parsed });
+          } else if (isPrice) {
+            g.priceObj = parsed.listing && typeof parsed.listing === 'object' ? parsed.listing : parsed;
+          } else {
+            unmatched.push(file.originalname);
+          }
+        }
+      }
+
+      const results = { inserted: 0, updated: 0, items: [], unmatched };
+      const now = new Date().toISOString();
+
+      for (const g of groups.values()) {
+        // Compress & save images
+        const imageUrls = [];
+        for (const imgFile of g.images) {
+          const hash = crypto.createHash('sha1').update(imgFile.buffer).digest('hex').slice(0, 10);
+          const outName = `${g.code.toLowerCase()}-${hash}.webp`;
+          const outPath = path.join(UPLOADS_DIR, outName);
+          if (!fs.existsSync(outPath)) {
+            await sharp(imgFile.buffer)
+              .rotate()
+              .resize({ width: 1600, height: 2400, fit: 'inside', withoutEnlargement: true })
+              .webp({ quality: 84 })
+              .toFile(outPath);
+          }
+          imageUrls.push(`/uploads/${outName}`);
+        }
+
+        // Merge INFO / handoff JSON if provided
+        let merged = null;
+        if (g.infoPayloads.length > 0) {
+          merged = mergeHandoffPayloads(g.infoPayloads);
+        }
+
+        const existing = db
+          .prepare('SELECT * FROM listings WHERE game = ? AND UPPER(code) = ?')
+          .get('golden_spatula', g.code);
+
+        const p = g.priceObj || {};
+        const price_cash =
+          p.price_cash !== undefined && p.price_cash !== null && p.price_cash !== ''
+            ? Math.max(0, parseInt(p.price_cash, 10) || 0)
+            : g.filenamePrice !== null
+              ? g.filenamePrice
+              : existing
+                ? existing.price_cash
+                : 0;
+
+        const allow_installment =
+          'allow_installment' in p
+            ? sanitizeAllowInstallment(p.allow_installment)
+            : existing
+              ? existing.allow_installment
+              : null;
+
+        const installment_down =
+          'installment_down' in p
+            ? sanitizeNullableInt(p.installment_down)
+            : existing
+              ? existing.installment_down
+              : null;
+        const installment_months =
+          'installment_months' in p
+            ? sanitizeNullableInt(p.installment_months)
+            : existing
+              ? existing.installment_months
+              : null;
+        const installment_monthly =
+          'installment_monthly' in p
+            ? sanitizeNullableInt(p.installment_monthly)
+            : existing
+              ? existing.installment_monthly
+              : null;
+        const installment_interest =
+          'installment_interest' in p
+            ? sanitizeNullableInt(p.installment_interest)
+            : existing
+              ? existing.installment_interest
+              : null;
+        const installment_max_months =
+          'installment_max_months' in p
+            ? sanitizeNullableInt(p.installment_max_months)
+            : existing
+              ? existing.installment_max_months
+              : null;
+        const installment_note =
+          'installment_note' in p
+            ? String(p.installment_note || '').trim()
+            : existing
+              ? existing.installment_note
+              : '';
+        const rank_label =
+          'rank_label' in p && p.rank_label !== null
+            ? String(p.rank_label).trim()
+            : existing
+              ? existing.rank_label
+              : '';
+        const bind_status =
+          'bind_status' in p && p.bind_status !== null
+            ? String(p.bind_status).trim()
+            : existing
+              ? existing.bind_status
+              : 'สะอาด ยกเมล์ไก่ สามารถยกเลิกผูก';
+        const description = existing ? existing.description : '';
+
+        const finalImages =
+          imageUrls.length > 0
+            ? imageUrls
+            : existing
+              ? JSON.parse(existing.images_json || '[]')
+              : [];
+        const finalCounts = merged
+          ? merged.counts
+          : existing
+            ? JSON.parse(existing.counts_json || '{}')
+            : {};
+        const finalOwned = merged
+          ? merged.owned_items
+          : existing
+            ? JSON.parse(existing.owned_items_json || '[]')
+            : [];
+        const title = merged?.suggested_title
+          ? merged.suggested_title
+          : existing
+            ? existing.title
+            : `ไอดี Golden Spatula ${g.code}`;
+        const status = existing ? existing.status : g.filenameStatus;
+
+        const search_text = buildListingSearchText({
+          code: g.code,
+          title,
+          rank_label,
+          bind_status,
+          description,
+          owned_items: finalOwned,
+        });
+
+        if (existing) {
+          db.prepare(`
+            UPDATE listings SET
+              title = ?, price_cash = ?, allow_installment = ?,
+              installment_down = ?, installment_months = ?, installment_monthly = ?,
+              installment_interest = ?, installment_max_months = ?, installment_note = ?,
+              rank_label = ?, bind_status = ?,
+              images_json = ?, counts_json = ?, owned_items_json = ?, search_text = ?,
+              updated_at = ?
+            WHERE id = ?
+          `).run(
+            title,
+            price_cash,
+            allow_installment,
+            installment_down,
+            installment_months,
+            installment_monthly,
+            installment_interest,
+            installment_max_months,
+            installment_note,
+            rank_label,
+            bind_status,
+            JSON.stringify(finalImages),
+            JSON.stringify(finalCounts),
+            JSON.stringify(finalOwned),
+            search_text,
+            now,
+            existing.id
+          );
+          results.updated++;
+          results.items.push({ code: g.code, action: 'updated', price_cash });
+        } else {
+          db.prepare(`
+            INSERT INTO listings (
+              game, code, title, status, price_cash,
+              allow_installment, installment_down, installment_months, installment_monthly,
+              installment_interest, installment_max_months, installment_note,
+              rank_label, bind_status, description,
+              images_json, counts_json, owned_items_json, search_text,
+              sort_priority, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            'golden_spatula',
+            g.code,
+            title,
+            status,
+            price_cash,
+            allow_installment,
+            installment_down,
+            installment_months,
+            installment_monthly,
+            installment_interest,
+            installment_max_months,
+            installment_note,
+            rank_label,
+            bind_status,
+            description,
+            JSON.stringify(finalImages),
+            JSON.stringify(finalCounts),
+            JSON.stringify(finalOwned),
+            search_text,
+            0,
+            now,
+            now
+          );
+          results.inserted++;
+          results.items.push({ code: g.code, action: 'inserted', price_cash });
+        }
+      }
+
+      res.json(results);
+    } catch (err) {
+      res.status(400).json({ error: `นำเข้าหลายไอดีไม่สำเร็จ: ${err.message}` });
+    }
+  }
+);
 
 app.put('/api/admin/listings/:id', requireAdmin, (req, res) => {
   const id = Number(req.params.id);
