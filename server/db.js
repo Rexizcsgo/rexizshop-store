@@ -153,6 +153,77 @@ if (didAutoSeed && process.env.DEFAULT_ADMIN_PASSWORD) {
     .run('auth_secret', crypto.randomBytes(32).toString('hex'));
 }
 
+// Incremental seed sync: when new listings are added to server/seed_data/store.db and deployed
+// to an existing Railway Volume, insert ONLY brand-new codes that have never been seeded before
+// (never overwrites existing listings, status changes, deletions, or settings).
+if (fs.existsSync(SEED_DB_PATH) && path.resolve(DB_PATH) !== path.resolve(SEED_DB_PATH)) {
+  try {
+    const seedDb = new DatabaseSync(SEED_DB_PATH, { readOnly: true });
+    const appliedRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('applied_seed_codes');
+    const appliedCodes = new Set(appliedRow ? JSON.parse(appliedRow.value || '[]') : []);
+    const existingCodes = new Set(
+      db.prepare('SELECT UPPER(code) as c FROM listings').all().map((r) => r.c)
+    );
+    // Mark all currently existing codes as applied so deleted ones never re-appear
+    for (const c of existingCodes) appliedCodes.add(c);
+
+    const seedRows = seedDb.prepare('SELECT * FROM listings').all();
+    const seedUploads = path.join(SEED_DIR, 'uploads');
+    const insertListing = db.prepare(`
+      INSERT INTO listings (
+        game, code, title, status, price_cash,
+        allow_installment, installment_down, installment_months, installment_monthly,
+        installment_interest, installment_max_months, installment_note,
+        rank_label, bind_status, description,
+        images_json, counts_json, owned_items_json, search_text,
+        sort_priority, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    let added = 0;
+    for (const row of seedRows) {
+      const upper = String(row.code || '').toUpperCase();
+      if (!upper || appliedCodes.has(upper) || existingCodes.has(upper)) continue;
+
+      // Copy referenced upload files if missing
+      try {
+        for (const u of JSON.parse(row.images_json || '[]')) {
+          if (typeof u === 'string' && u.startsWith('/uploads/')) {
+            const fn = path.basename(u);
+            const src = path.join(seedUploads, fn);
+            const dst = path.join(UPLOADS_DIR, fn);
+            if (fs.existsSync(src) && !fs.existsSync(dst)) {
+              fs.copyFileSync(src, dst);
+            }
+          }
+        }
+      } catch {
+        // ignore image copy error
+      }
+
+      insertListing.run(
+        row.game, row.code, row.title, row.status, row.price_cash,
+        row.allow_installment, row.installment_down, row.installment_months, row.installment_monthly,
+        row.installment_interest, row.installment_max_months, row.installment_note || '',
+        row.rank_label || '', row.bind_status || '', row.description || '',
+        row.images_json || '[]', row.counts_json || '{}', row.owned_items_json || '[]', row.search_text || '',
+        row.sort_priority || 0, row.created_at, row.updated_at
+      );
+      appliedCodes.add(upper);
+      added++;
+    }
+
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run('applied_seed_codes', JSON.stringify([...appliedCodes]));
+    seedDb.close();
+    if (added > 0) {
+      console.log(`[Auto-Seed] Added ${added} new listings from server/seed_data/`);
+    }
+  } catch (err) {
+    console.warn('[Auto-Seed] incremental sync skipped:', err.message);
+  }
+}
+
 export function getSetting(key, fallback = '') {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
   return row ? row.value : fallback;
