@@ -684,6 +684,26 @@ export default function AdminPage() {
   };
 
   const [dashSyncingJson, setDashSyncingJson] = useState(false);
+  const [blacklistingSlip, setBlacklistingSlip] = useState(false);
+
+  const handleBlacklistSlipFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBlacklistingSlip(true);
+    try {
+      const res = await api.blacklistSlip({ file });
+      showToast(
+        res.already_locked
+          ? `สลิปนี้ (${res.trans_ref}) ถูกล็อกไว้ในระบบแล้ว`
+          : `ล็อกสลิป ${res.trans_ref} เรียบร้อย (กันลูกค้านำมาเติมซ้ำในเว็บได้ 100%)`
+      );
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setBlacklistingSlip(false);
+      e.target.value = '';
+    }
+  };
 
   const handleDashUploadStatusJson = async (e) => {
     const file = e.target.files?.[0];
@@ -1629,6 +1649,20 @@ export default function AdminPage() {
                     value={dashMonth}
                     onChange={(e) => setDashMonth(e.target.value)}
                     className="bg-transparent text-xs font-bold text-white outline-none"
+                  />
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/25">
+                  {blacklistingSlip ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Lock className="h-3.5 w-3.5" />
+                  )}
+                  ล็อกสลิปใช้แล้ว
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleBlacklistSlipFile}
+                    className="hidden"
                   />
                 </label>
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-400/25">

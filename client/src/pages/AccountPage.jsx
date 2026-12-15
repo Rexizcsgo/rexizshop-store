@@ -19,6 +19,7 @@ import {
   LogOut,
   Copy,
   Check,
+  Upload,
 } from 'lucide-react';
 import { api, getUserToken, setUserToken } from '../api.js';
 import Navbar from '../components/Navbar.jsx';
@@ -42,6 +43,11 @@ export default function AccountPage({ section = 'overview' }) {
   const [customAmount, setCustomAmount] = useState('');
   const [method, setMethod] = useState('slip'); // slip | truemoney
   const [voucherUrl, setVoucherUrl] = useState('');
+  const [slipFile, setSlipFile] = useState(null);
+  const [slipPreview, setSlipPreview] = useState('');
+  const [topupBusy, setTopupBusy] = useState(false);
+  const [topupMsg, setTopupMsg] = useState(null); // { type: 'ok' | 'err', text }
+  const [copiedBankKey, setCopiedBankKey] = useState('');
 
   // Account settings state
   const [emailInput, setEmailInput] = useState('');
@@ -84,6 +90,74 @@ export default function AccountPage({ section = 'overview' }) {
     setUserToken('');
     setUser(null);
     navigate('/');
+  };
+
+  const handleCopyBank = async (key, value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedBankKey(key);
+      setTimeout(() => setCopiedBankKey(''), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectSlipFile = (e) => {
+    const f = e.target.files?.[0];
+    setTopupMsg(null);
+    if (!f) {
+      setSlipFile(null);
+      setSlipPreview('');
+      return;
+    }
+    setSlipFile(f);
+    setSlipPreview(URL.createObjectURL(f));
+  };
+
+  const handleSubmitSlip = async () => {
+    if (!slipFile) {
+      setTopupMsg({ type: 'err', text: 'กรุณาเลือกรูปภาพสลิปโอนเงินก่อน' });
+      return;
+    }
+    setTopupBusy(true);
+    setTopupMsg(null);
+    try {
+      const res = await api.topupSlip(slipFile);
+      setTopupMsg({
+        type: 'ok',
+        text: `เติมพอยต์สำเร็จ! ได้รับ +${Number(res.points_added || 0).toLocaleString('th-TH')} พอยต์ (คงเหลือ ${Number(res.total_points || 0).toLocaleString('th-TH')} พอยต์)`,
+      });
+      setSlipFile(null);
+      setSlipPreview('');
+      await loadSession();
+    } catch (err) {
+      setTopupMsg({ type: 'err', text: err.message || 'ตรวจสอบสลิปไม่สำเร็จ' });
+    } finally {
+      setTopupBusy(false);
+    }
+  };
+
+  const handleSubmitTrueMoney = async (e) => {
+    e.preventDefault();
+    if (!voucherUrl.trim()) {
+      setTopupMsg({ type: 'err', text: 'กรุณาวางลิงก์ซองอั่งเปา TrueMoney ก่อน' });
+      return;
+    }
+    setTopupBusy(true);
+    setTopupMsg(null);
+    try {
+      const res = await api.topupTrueMoney(voucherUrl.trim());
+      setTopupMsg({
+        type: 'ok',
+        text: `แลกซองอั่งเปาสำเร็จ! ยอด ฿${Number(res.amount_baht || 0).toLocaleString('th-TH')} (หักค่าธรรมเนียม ${res.fee} พอยต์) ได้รับ +${Number(res.points_added || 0).toLocaleString('th-TH')} พอยต์`,
+      });
+      setVoucherUrl('');
+      await loadSession();
+    } catch (err) {
+      setTopupMsg({ type: 'err', text: err.message || 'แลกซองอั่งเปาไม่สำเร็จ' });
+    } finally {
+      setTopupBusy(false);
+    }
   };
 
   const handleSaveEmail = async (e) => {
@@ -388,7 +462,7 @@ export default function AccountPage({ section = 'overview' }) {
                               TrueMoney ซองอั่งเปา
                             </div>
                             <div className="text-[11px] text-slate-400 truncate">
-                              วางลิงก์ซองอั่งเปารับพอยต์อัตโนมัติ
+                              ค่าธรรมเนียม 2.9% สูงสุด 20 พอยต์
                             </div>
                           </div>
                         </div>
@@ -402,47 +476,162 @@ export default function AccountPage({ section = 'overview' }) {
                       </button>
                     </div>
 
-                    {/* Method Action Preview (Ready for Slip API / TrueMoney API hookup) */}
+                    {/* Topup Result Alert */}
+                    {topupMsg && (
+                      <div
+                        className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs font-semibold ${
+                          topupMsg.type === 'ok'
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                            : 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                        }`}
+                      >
+                        {topupMsg.type === 'ok' ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+                        ) : (
+                          <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                        )}
+                        <span>{topupMsg.text}</span>
+                      </div>
+                    )}
+
+                    {/* Method Action Panel */}
                     {method === 'truemoney' ? (
-                      <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-4 space-y-3">
-                        <label className="block text-xs font-semibold text-amber-200">
-                          ลิงก์ซองอั่งเปา TrueMoney
-                        </label>
+                      <form
+                        onSubmit={handleSubmitTrueMoney}
+                        className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="block text-xs font-bold text-amber-200">
+                            วางลิงก์ซองอั่งเปา TrueMoney
+                          </label>
+                          <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300 border border-amber-400/30">
+                            หักค่าธรรมเนียม 2.9% (สูงสุด 20 พอยต์)
+                          </span>
+                        </div>
                         <input
                           type="url"
+                          required
                           value={voucherUrl}
                           onChange={(e) => setVoucherUrl(e.target.value)}
                           placeholder="https://gift.truemoney.com/campaign/?v=..."
                           className="w-full rounded-xl border border-slate-700 bg-[#080c14] px-3.5 py-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
                         />
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-amber-200/80">
-                          <span>ระบบรับซองอั่งเปาอัตโนมัติกำลังเชื่อมต่อ API — เปิดใช้งานเร็วๆ นี้</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200/80">
+                          <span>* สร้างซองแบบ &quot;แบ่งจำนวนเงินเท่ากัน&quot; จำนวน 1 คน แล้วคัดลอกลิงก์มาวาง</span>
                           <button
-                            type="button"
-                            disabled
-                            className="shrink-0 cursor-not-allowed rounded-xl bg-slate-800 px-4 py-2 font-bold text-slate-500"
+                            type="submit"
+                            disabled={topupBusy || !voucherUrl.trim()}
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-5 py-2.5 font-display text-xs font-extrabold text-slate-950 shadow hover:brightness-110 disabled:opacity-50"
                           >
-                            ยืนยันซองอั่งเปา
+                            {topupBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            แลกซองอั่งเปาทันที
                           </button>
                         </div>
-                      </div>
+                      </form>
                     ) : (
-                      <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-cyan-100">
-                        <div>
-                          <div className="font-bold text-cyan-300">
-                            ระบบตรวจสอบสลิปธนาคารอัตโนมัติ (PromptPay)
+                      <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-4">
+                        {/* Bank Account Info Card */}
+                        <div className="rounded-xl border border-slate-800 bg-[#080c14] p-4 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                            <span className="font-display text-xs sm:text-sm font-bold text-cyan-300">
+                              {settings?.topup_bank_name || 'ธนาคารกรุงไทย (KTB)'}
+                            </span>
+                            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/30">
+                              ฟรีค่าธรรมเนียม 0%
+                            </span>
                           </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">
-                            กำลังเชื่อมต่อ Slip Verification API — เมื่อเปิดใช้งานแล้วเงินเข้ากระเป๋าทันทีหลังอัปโหลดสลิป
+                          <div className="text-xs text-slate-300">
+                            ชื่อบัญชี:{' '}
+                            <strong className="text-white">
+                              {settings?.topup_account_name || 'สุรศักดิ์ ทิวบุญเลี้ยง'}
+                            </strong>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
+                              <div>
+                                <div className="text-[10px] text-slate-400">เลขบัญชีธนาคาร</div>
+                                <div className="font-mono text-xs sm:text-sm font-bold text-white">
+                                  {settings?.topup_account_no || '9790561431'}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyBank('acc', settings?.topup_account_no || '9790561431')
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/30"
+                              >
+                                {copiedBankKey === 'acc' ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-300" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                {copiedBankKey === 'acc' ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                              </button>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2">
+                              <div>
+                                <div className="text-[10px] text-slate-400">พร้อมเพย์ (PromptPay)</div>
+                                <div className="font-mono text-xs sm:text-sm font-bold text-white">
+                                  {settings?.topup_promptpay || '0638794275'}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyBank('pp', settings?.topup_promptpay || '0638794275')
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/30"
+                              >
+                                {copiedBankKey === 'pp' ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-300" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                {copiedBankKey === 'pp' ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                              </button>
+                            </div>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          disabled
-                          className="shrink-0 cursor-not-allowed rounded-xl bg-slate-800 px-4 py-2 font-bold text-slate-500"
-                        >
-                          อัปโหลดสลิป (เร็วๆ นี้)
-                        </button>
+
+                        {/* Slip Upload Box */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/45 bg-cyan-500/15 px-4 py-2.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/25">
+                              <Upload className="h-4 w-4" />
+                              {slipFile ? 'เปลี่ยนรูปสลิป' : 'เลือกรูปสลิปโอนเงิน'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleSelectSlipFile}
+                                className="hidden"
+                              />
+                            </label>
+                            {slipPreview && (
+                              <img
+                                src={slipPreview}
+                                alt="Slip preview"
+                                className="h-12 w-12 rounded-lg object-cover border border-slate-700"
+                              />
+                            )}
+                            <span className="truncate text-[11px] text-slate-400">
+                              {slipFile
+                                ? slipFile.name
+                                : `อัปโหลดสลิปที่มี QR ชัดเจน (อายุสลิปไม่เกิน ${settings?.topup_slip_max_age_min || 15} นาที)`}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={topupBusy || !slipFile}
+                            onClick={handleSubmitSlip}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 font-display text-xs font-bold text-white shadow hover:brightness-110 disabled:opacity-50"
+                          >
+                            {topupBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            ตรวจสอบสลิปและรับพอยต์
+                          </button>
+                        </div>
                       </div>
                     )}
 

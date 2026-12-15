@@ -270,6 +270,12 @@ const DEFAULT_SETTINGS = {
   contract_site_url: '',
   home_slides_json: '[]',
   tft_unit_cost: '0',
+  topup_bank_name: 'ธนาคารกรุงไทย (KTB)',
+  topup_account_name: 'สุรศักดิ์ ทิวบุญเลี้ยง',
+  topup_account_no: '9790561431',
+  topup_promptpay: '0638794275',
+  topup_truemoney_phone: '0638794275',
+  topup_slip_max_age_min: '15',
   recommended_items_json: JSON.stringify({
     show_gs: true,
     show_tft: true,
@@ -464,6 +470,11 @@ export const PUBLIC_SETTING_KEYS = [
   'tft_guide_text',
   'tft_guide_youtube_url',
   'how_to_buy_gs_text',
+  'topup_bank_name',
+  'topup_account_name',
+  'topup_account_no',
+  'topup_promptpay',
+  'topup_slip_max_age_min',
   'faq_items_json',
 ];
 
@@ -471,6 +482,7 @@ export const ADMIN_EDITABLE_SETTING_KEYS = [
   ...PUBLIC_SETTING_KEYS,
   'tft_sheet_csv_url',
   'tft_unit_cost',
+  'topup_truemoney_phone',
 ];
 
 export function getPublicSettings() {
@@ -485,6 +497,8 @@ export function getPublicSettings() {
 export function getAdminSettings() {
   const result = getPublicSettings();
   result.tft_sheet_csv_url = getSetting('tft_sheet_csv_url', '');
+  result.tft_unit_cost = getSetting('tft_unit_cost', '0');
+  result.topup_truemoney_phone = getSetting('topup_truemoney_phone', '0638794275');
   return result;
 }
 

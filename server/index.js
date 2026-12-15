@@ -42,6 +42,12 @@ import {
   clearAllTftStock,
   recalculateTftStockCounts,
 } from './tftSync.js';
+import {
+  getActiveSlipProvider,
+  verifyBankSlipImage,
+  extractTrueMoneyVoucherHash,
+  redeemTrueMoneyVoucher,
+} from './topup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3002);
@@ -162,6 +168,7 @@ app.get('/api/public/settings', (_req, res) => {
   res.json({
     ...getPublicSettings(),
     turnstile_site_key: isTurnstileEnabled() ? process.env.TURNSTILE_SITE_KEY.trim() : '',
+    slip_provider: getActiveSlipProvider(),
   });
 });
 
@@ -765,6 +772,256 @@ app.post('/api/auth/change-password', requireUser, (req, res) => {
   );
   res.json({ ok: true, message: 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว' });
 });
+
+// ========================
+// AUTOMATIC TOP-UP: BANK SLIP (SLIP2GO / RDCW) & TRUEMONEY ANGPAO
+// ========================
+
+const topupLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 15,
+});
+
+app.post(
+  '/api/topup/slip',
+  requireUser,
+  topupLimiter,
+  uploadImagesMemory.single('slip'),
+  async (req, res) => {
+    try {
+      if (!req.file?.buffer) {
+        return res.status(400).json({ error: 'กรุณาอัปโหลดรูปภาพสลิปโอนเงิน' });
+      }
+
+      const accountName = getSetting('topup_account_name', 'สุรศักดิ์ ทิวบุญเลี้ยง');
+      const accountNo = getSetting('topup_account_no', '9790561431');
+      const promptpay = getSetting('topup_promptpay', '0638794275');
+      const maxAgeMinutes = Math.max(0, Number(getSetting('topup_slip_max_age_min', '15')) || 15);
+
+      const slip = await verifyBankSlipImage({
+        buffer: req.file.buffer,
+        mimetype: req.file.mimetype,
+        originalname: req.file.originalname || 'slip.jpg',
+        accountName,
+        accountNo,
+        promptpay,
+        maxAgeMinutes,
+      });
+
+      const transRefKey = `SLIP:${slip.transRef}`;
+      const pointsToAdd = Math.floor(slip.amount);
+      if (pointsToAdd <= 0) {
+        return res.status(400).json({ error: 'ยอดเงินในสลิปต้องอย่างน้อย 1 บาท' });
+      }
+
+      const now = new Date().toISOString();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const dup = db
+          .prepare('SELECT id FROM topup_transactions WHERE trans_ref = ?')
+          .get(transRefKey);
+        if (dup) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว ไม่สามารถใช้ซ้ำได้' });
+        }
+
+        const user = db.prepare('SELECT id, points FROM users WHERE id = ?').get(req.user.id);
+        if (!user) {
+          db.exec('ROLLBACK');
+          return res.status(401).json({ error: 'ไม่พบบัญชีผู้ใช้' });
+        }
+
+        const nextPoints = Number(user.points || 0) + pointsToAdd;
+        db.prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?').run(
+          nextPoints,
+          now,
+          user.id
+        );
+        db.prepare(
+          'INSERT INTO topup_transactions (user_id, method, trans_ref, amount, points_delta, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          user.id,
+          `slip_${slip.provider}`,
+          transRefKey,
+          Math.round(slip.amount),
+          pointsToAdd,
+          'completed',
+          `เติมพอยต์ด้วยสลิปธนาคาร (${slip.provider.toUpperCase()})`,
+          now
+        );
+        db.exec('COMMIT');
+
+        res.json({
+          ok: true,
+          provider: slip.provider,
+          amount: slip.amount,
+          points_added: pointsToAdd,
+          total_points: nextPoints,
+          trans_ref: slip.transRef,
+        });
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // ignore
+        }
+        if (/UNIQUE constraint failed/i.test(String(err?.message || ''))) {
+          return res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว ไม่สามารถใช้ซ้ำได้' });
+        }
+        throw err;
+      }
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'ตรวจสอบสลิปไม่สำเร็จ' });
+    }
+  }
+);
+
+app.post('/api/topup/truemoney', requireUser, topupLimiter, async (req, res) => {
+  try {
+    const voucherUrl = String(req.body?.voucher_url || '').trim();
+    const hash = extractTrueMoneyVoucherHash(voucherUrl);
+    if (!hash) {
+      return res
+        .status(400)
+        .json({ error: 'กรุณาวางลิงก์ซองอั่งเปา TrueMoney ที่ถูกต้อง (https://gift.truemoney.com/campaign/?v=...)' });
+    }
+
+    const transRefKey = `TMN:${hash}`;
+    const existing = db
+      .prepare('SELECT id FROM topup_transactions WHERE trans_ref = ?')
+      .get(transRefKey);
+    if (existing) {
+      return res.status(409).json({ error: 'ซองอั่งเปานี้ถูกใช้งานไปแล้ว' });
+    }
+
+    const shopPhone = (
+      process.env.TRUEMONEY_PHONE || getSetting('topup_truemoney_phone', '0638794275')
+    ).trim();
+
+    const result = await redeemTrueMoneyVoucher(voucherUrl, shopPhone);
+    if (result.points_credited <= 0) {
+      return res.status(400).json({ error: 'ยอดพอยต์หลังหักค่าธรรมเนียมต้องมากกว่า 0' });
+    }
+
+    const now = new Date().toISOString();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const dup = db
+        .prepare('SELECT id FROM topup_transactions WHERE trans_ref = ?')
+        .get(transRefKey);
+      if (dup) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'ซองอั่งเปานี้ถูกใช้งานไปแล้ว' });
+      }
+
+      const user = db.prepare('SELECT id, points FROM users WHERE id = ?').get(req.user.id);
+      if (!user) {
+        db.exec('ROLLBACK');
+        return res.status(401).json({ error: 'ไม่พบบัญชีผู้ใช้' });
+      }
+
+      const nextPoints = Number(user.points || 0) + result.points_credited;
+      db.prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?').run(
+        nextPoints,
+        now,
+        user.id
+      );
+      db.prepare(
+        'INSERT INTO topup_transactions (user_id, method, trans_ref, amount, points_delta, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        user.id,
+        'truemoney_angpao',
+        transRefKey,
+        Math.round(result.amount_baht),
+        result.points_credited,
+        'completed',
+        `ซองอั่งเปา TrueMoney ฿${result.amount_baht} (หักค่าธรรมเนียม ${result.fee} พอยต์)`,
+        now
+      );
+      db.exec('COMMIT');
+
+      res.json({
+        ok: true,
+        amount_baht: result.amount_baht,
+        fee: result.fee,
+        points_added: result.points_credited,
+        total_points: nextPoints,
+      });
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      if (/UNIQUE constraint failed/i.test(String(err?.message || ''))) {
+        return res.status(409).json({ error: 'ซองอั่งเปานี้ถูกใช้งานไปแล้ว' });
+      }
+      throw err;
+    }
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'แลกซองอั่งเปาไม่สำเร็จ' });
+  }
+});
+
+app.post(
+  '/api/admin/topup/blacklist-slip',
+  requireAdmin,
+  adminActionLimiter,
+  uploadImagesMemory.single('slip'),
+  async (req, res) => {
+    try {
+      let transRef = String(req.body?.trans_ref || '').trim();
+      let amount = 0;
+
+      if (req.file?.buffer) {
+        const slip = await verifyBankSlipImage({
+          buffer: req.file.buffer,
+          mimetype: req.file.mimetype,
+          originalname: req.file.originalname || 'slip.jpg',
+          skipReceiverAndAgeCheck: true,
+        });
+        transRef = slip.transRef;
+        amount = Math.round(slip.amount || 0);
+      }
+
+      if (!transRef) {
+        return res.status(400).json({ error: 'กรุณาอัปโหลดรูปสลิปหรือระบุรหัสอ้างอิง transRef' });
+      }
+
+      const transRefKey = transRef.startsWith('SLIP:') ? transRef : `SLIP:${transRef}`;
+      const existing = db
+        .prepare('SELECT id FROM topup_transactions WHERE trans_ref = ?')
+        .get(transRefKey);
+      if (existing) {
+        return res.json({ ok: true, already_locked: true, trans_ref: transRef });
+      }
+
+      const adminUser =
+        db.prepare("SELECT id FROM users WHERE LOWER(username) = 'rexiz' LIMIT 1").get() ||
+        db.prepare('SELECT id FROM users ORDER BY id ASC LIMIT 1').get();
+      if (!adminUser) {
+        return res.status(400).json({ error: 'ต้องมีบัญชีผู้ใช้อย่างน้อย 1 บัญชีในระบบก่อน' });
+      }
+
+      const now = new Date().toISOString();
+      db.prepare(
+        'INSERT INTO topup_transactions (user_id, method, trans_ref, amount, points_delta, status, note, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)'
+      ).run(
+        adminUser.id,
+        'slip_blacklist',
+        transRefKey,
+        amount,
+        'blacklisted',
+        String(req.body?.note || 'ล็อกสลิปโอนตรงทางแชทกันเติมซ้ำ').trim(),
+        now
+      );
+
+      res.json({ ok: true, locked: true, trans_ref: transRef, amount });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'ล็อกสลิปไม่สำเร็จ' });
+    }
+  }
+);
 
 // ========================
 // ADMIN AUTH & SETTINGS

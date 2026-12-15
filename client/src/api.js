@@ -82,6 +82,13 @@ export const api = {
       userAuth: true,
       json: { current_password, new_password },
     }),
+  topupSlip: async (file) => {
+    const fd = new FormData();
+    fd.append('slip', file);
+    return request('/api/topup/slip', { method: 'POST', userAuth: true, body: fd });
+  },
+  topupTrueMoney: (voucher_url) =>
+    request('/api/topup/truemoney', { method: 'POST', userAuth: true, json: { voucher_url } }),
 
   // Admin Auth
   adminLogin: (password, turnstile_token = '') =>
@@ -206,6 +213,13 @@ export const api = {
     request('/api/admin/expenses', { method: 'POST', auth: true, json: payload }),
   deleteMonthlyExpense: (id) =>
     request(`/api/admin/expenses/${id}`, { method: 'DELETE', auth: true }),
+  blacklistSlip: async ({ file = null, trans_ref = '', note = '' }) => {
+    const fd = new FormData();
+    if (file) fd.append('slip', file);
+    if (trans_ref) fd.append('trans_ref', trans_ref);
+    if (note) fd.append('note', note);
+    return request('/api/admin/topup/blacklist-slip', { method: 'POST', auth: true, body: fd });
+  },
   downloadTftTemplate: async () => {
     const token = getAdminToken();
     const res = await fetch('/api/admin/tft/template.csv', {
