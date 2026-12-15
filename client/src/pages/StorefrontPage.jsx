@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Sparkles,
   Megaphone,
@@ -17,18 +17,70 @@ import {
   HelpCircle,
   ChevronDown,
   FileText,
+  BookOpen,
 } from 'lucide-react';
-import { api } from '../api.js';
-import Navbar, { GS_ICON_URL, TFT_ICON_URL, ROBLOX_ICON_URL } from '../components/Navbar.jsx';
+import { api, getUserToken, setUserToken, formatBaht } from '../api.js';
+import Navbar, {
+  GS_ICON_URL,
+  TFT_ICON_URL,
+  ROBLOX_ICON_URL,
+  ROBUX_ICON_URL,
+} from '../components/Navbar.jsx';
 import GsListingCard from '../components/GsListingCard.jsx';
 import GsDetailModal from '../components/GsDetailModal.jsx';
 import TftChibiCard from '../components/TftChibiCard.jsx';
 import TftDetailModal from '../components/TftDetailModal.jsx';
+import TftGuideModal from '../components/TftGuideModal.jsx';
+import RobloxSection, { parseRobloxConfig } from '../components/RobloxSection.jsx';
+import HomeBannerCarousel from '../components/HomeBannerCarousel.jsx';
 import ContactModal from '../components/ContactModal.jsx';
+import AuthModal from '../components/AuthModal.jsx';
+import WalletModal from '../components/WalletModal.jsx';
 
-export default function StorefrontPage() {
+export default function StorefrontPage({
+  pageMode = 'home',
+  initialTab = null,
+  initialRobloxService = 'accounts',
+}) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [settings, setSettings] = useState(null);
-  const [activeTab, setActiveTab] = useState('all'); // all | golden_spatula | tft
+  const initialGame = initialTab || searchParams.get('game');
+  const [activeTab, setActiveTab] = useState(
+    initialGame === 'golden_spatula' || initialGame === 'tft' || initialGame === 'roblox'
+      ? initialGame
+      : 'all'
+  ); // all | golden_spatula | tft | roblox
+
+  useEffect(() => {
+    const g = initialTab || searchParams.get('game');
+    if (g === 'golden_spatula' || g === 'tft' || g === 'roblox') {
+      setActiveTab(g);
+    } else if (!g) {
+      setActiveTab('all');
+    }
+  }, [initialTab, searchParams, pageMode]);
+
+  useEffect(() => {
+    const shop = settings?.shop_name || 'REXIZSHOP';
+    if (activeTab === 'golden_spatula') {
+      document.title = `บริการขายไอดีเกม Golden Spatula | ${shop}`;
+    } else if (activeTab === 'tft') {
+      document.title = `บริการขายไอดีเกม TFT Mythic Chibi | ${shop}`;
+    } else if (activeTab === 'roblox') {
+      if (initialRobloxService === 'robux') {
+        document.title = `เติมโรบัค Roblox (Group / R+) | ${shop}`;
+      } else if (initialRobloxService === 'gamepass') {
+        document.title = `กดเกมพาส Roblox (Gift Gamepass) | ${shop}`;
+      } else {
+        document.title = `Roblox ไอดีแมพ, เติมโรบัค, กดเกมพาส | ${shop}`;
+      }
+    } else if (pageMode === 'products') {
+      document.title = `สินค้าทั้งหมด | ${shop}`;
+    } else {
+      document.title = `${shop} — ขายไอดี Golden Spatula, TFT, Roblox`;
+    }
+  }, [activeTab, initialRobloxService, pageMode, settings?.shop_name]);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Golden Spatula state
@@ -50,16 +102,51 @@ export default function StorefrontPage() {
   const [tftShowAll, setTftShowAll] = useState(false);
   const [tftLoading, setTftLoading] = useState(true);
 
+  // Roblox listings state
+  const [robloxListings, setRobloxListings] = useState([]);
+  const [robloxLoading, setRobloxLoading] = useState(false);
+
+  // Customer Auth & Wallet
+  const [user, setUser] = useState(null);
+  const [userTransactions, setUserTransactions] = useState([]);
+  const [userOrders, setUserOrders] = useState([]);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState('login');
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletTab, setWalletTab] = useState('topup');
+
   // Modals & FAQ
   const [selectedGs, setSelectedGs] = useState(null);
   const [selectedTft, setSelectedTft] = useState(null);
+  const [tftGuideOpen, setTftGuideOpen] = useState(false);
   const [contactText, setContactText] = useState('');
   const [contactOpen, setContactOpen] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState(0);
 
+  const loadUserSession = useCallback(async () => {
+    if (!getUserToken()) {
+      setUser(null);
+      setUserTransactions([]);
+      setUserOrders([]);
+      return;
+    }
+    try {
+      const data = await api.userMe();
+      setUser(data.user || null);
+      setUserTransactions(data.transactions || []);
+      setUserOrders(data.orders || []);
+    } catch {
+      setUserToken('');
+      setUser(null);
+      setUserTransactions([]);
+      setUserOrders([]);
+    }
+  }, []);
+
   useEffect(() => {
     api.getPublicSettings().then(setSettings).catch(() => {});
-  }, []);
+    loadUserSession();
+  }, [loadUserSession]);
 
   const fetchGs = useCallback(async () => {
     setGsLoading(true);
@@ -100,13 +187,26 @@ export default function StorefrontPage() {
     }
   }, [tftShowAll, searchQuery]);
 
+  const fetchRoblox = useCallback(async () => {
+    setRobloxLoading(true);
+    try {
+      const data = await api.getListings({ game: 'roblox' });
+      setRobloxListings(data.listings || []);
+    } catch {
+      setRobloxListings([]);
+    } finally {
+      setRobloxLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(() => {
       fetchGs();
       fetchTft();
+      fetchRoblox();
     }, 180);
     return () => clearTimeout(t);
-  }, [fetchGs, fetchTft]);
+  }, [fetchGs, fetchTft, fetchRoblox]);
 
   const openContact = (text) => {
     setSelectedGs(null);
@@ -188,8 +288,25 @@ export default function StorefrontPage() {
         shopName={settings?.shop_name || 'REXIZSHOP'}
         activeTab={activeTab}
         onTabChange={setActiveTab}
+        showGameTabs={true}
         gsCount={gsAvailableCount}
         tftInStockCount={tftStats.in_stock}
+        user={user}
+        onOpenAuth={(mode = 'login') => {
+          setAuthModalMode(mode);
+          setAuthModalOpen(true);
+        }}
+        onOpenWallet={(initial = 'topup') => {
+          setWalletTab(initial);
+          loadUserSession();
+          setWalletOpen(true);
+        }}
+        onLogoutUser={() => {
+          setUserToken('');
+          setUser(null);
+          setUserTransactions([]);
+          setUserOrders([]);
+        }}
       />
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-3 sm:px-6 py-5 space-y-8">
@@ -201,126 +318,370 @@ export default function StorefrontPage() {
           </div>
         )}
 
-        {/* Hero + Game Category Cards (on "All" tab when not searching) */}
-        {activeTab === 'all' && !searchQuery && (
-          <section className="space-y-4">
-            <div className="relative overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-[#0f172a] via-[#0c1428] to-[#111827] p-6 sm:p-8 shadow-xl">
-              <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-cyan-500/15 blur-3xl" />
-              <div className="pointer-events-none absolute -bottom-16 left-1/3 h-48 w-48 rounded-full bg-amber-500/10 blur-3xl" />
+        {/* Hero / Banner Slides + Square App-Icon Game Cards (on Home page "All" tab when not searching) */}
+        {pageMode === 'home' && activeTab === 'all' && !searchQuery && (() => {
+          let homeSlides = [];
+          try {
+            homeSlides = JSON.parse(settings?.home_slides_json || '[]');
+            if (!Array.isArray(homeSlides)) homeSlides = [];
+          } catch {
+            homeSlides = [];
+          }
 
-              <div className="relative flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-                <div className="space-y-2 max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs font-bold text-amber-300">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    ติดต่อซื้อตรงกับร้าน
-                  </div>
-                  <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-                    {settings?.shop_name || 'REXIZSHOP'}
-                  </h1>
-                  <p className="text-sm sm:text-base text-slate-300">
-                    {settings?.shop_tagline ||
-                      'จำหน่ายสินค้าไอดีเกม/เกมพาส/เติมโรบัค เกมต่างๆแมพต่างๆ ราคาถูก ปลอดภัย 100%'}
-                  </p>
-                </div>
+          return (
+          <section className="space-y-6">
+            <HomeBannerCarousel slides={homeSlides} />
 
+            {/* Square App-Icon Game Service Cards (img2 style) */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  บริการทั้งหมดของร้าน
+                </h2>
                 <button
                   type="button"
-                  onClick={() => openContact('สวัสดีครับ สอบถามรายละเอียดไอดีจากหน้าเว็บ REXIZSHOP ครับ')}
-                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 px-6 py-3.5 font-display text-sm font-bold text-white shadow-lg shadow-cyan-500/25 hover:brightness-110 transition"
+                  onClick={() => openContact('สวัสดีครับ สอบถามรายละเอียดสินค้าจากหน้าเว็บ REXIZSHOP ครับ')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/20 transition"
                 >
-                  <MessageCircle className="h-5 w-5" />
+                  <MessageCircle className="h-3.5 w-3.5" />
                   ทักแชทสอบถาม
                 </button>
               </div>
-            </div>
 
-            {/* 3 Game Category Cards (Golden Spatula active; TFT & Roblox showcase/coming soon) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('golden_spatula')}
-                className="group relative overflow-hidden rounded-2xl border border-amber-500/30 bg-[#0e1526] p-4 sm:p-5 text-left transition hover:border-amber-400/70 hover:bg-[#111a30]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={GS_ICON_URL}
-                      alt="Golden Spatula"
-                      className="h-12 w-12 shrink-0 rounded-2xl object-cover border border-amber-400/40 shadow-md"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-display text-base font-bold text-white group-hover:text-amber-300 transition truncate">
-                        Golden Spatula
-                      </div>
-                      <div className="text-[11px] text-slate-400 line-clamp-1">
-                        ไอดีพร้อมภาพสรุป • ค้นหาชื่อจิบิได้
-                      </div>
+              <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
+                {[
+                  {
+                    id: 'golden_spatula',
+                    to: '/golden-spatula',
+                    icon: GS_ICON_URL,
+                    name: 'บริการขายไอดีเกม Golden Spatula',
+                  },
+                  {
+                    id: 'tft',
+                    to: '/tft',
+                    icon: TFT_ICON_URL,
+                    name: 'บริการขายไอดีเกม TFT',
+                  },
+                  {
+                    id: 'roblox',
+                    to: '/roblox',
+                    icon: ROBLOX_ICON_URL,
+                    name: 'Roblox บริการขายไอดี,เติมโรบัค,กดเกมพาส',
+                    badge: '3 บริการ',
+                  },
+                ].map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => navigate(g.to)}
+                    className="group flex flex-col items-center text-center gap-2.5 rounded-2xl p-2 sm:p-3 transition hover:bg-slate-900/70"
+                  >
+                    <div className="relative aspect-square w-full max-w-[168px] overflow-hidden rounded-[22px] sm:rounded-[26px] border border-slate-700/80 bg-[#0b1120] shadow-lg transition-all duration-200 group-hover:-translate-y-1 group-hover:border-cyan-400/70 group-hover:shadow-cyan-500/20">
+                      <img
+                        src={g.icon}
+                        alt={g.name}
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      {g.badge && (
+                        <span className="absolute bottom-2 right-2 rounded-full bg-emerald-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 shadow">
+                          {g.badge}
+                        </span>
+                      )}
                     </div>
-                  </div>
-                  <span className="shrink-0 rounded-xl bg-amber-400/15 px-2.5 py-1 font-display text-xs font-bold text-amber-300 border border-amber-400/30">
-                    เหลือ {gsAvailableCount} ไอดี
-                  </span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('tft')}
-                className="group relative overflow-hidden rounded-2xl border border-cyan-500/30 bg-[#0e1526] p-4 sm:p-5 text-left transition hover:border-cyan-400/70 hover:bg-[#111a30]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={TFT_ICON_URL}
-                      alt="Teamfight Tactics"
-                      className="h-12 w-12 shrink-0 rounded-2xl object-cover border border-cyan-400/40 bg-white shadow-md"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-display text-base font-bold text-white group-hover:text-cyan-300 transition truncate">
-                        Teamfight Tactics
-                      </div>
-                      <div className="text-[11px] text-slate-400 line-clamp-1">
-                        เช็กสต็อกจิบิ Mythic อัปเดตตรงจากชีต
-                      </div>
-                    </div>
-                  </div>
-                  <span className="shrink-0 rounded-xl bg-cyan-500/15 px-2.5 py-1 font-display text-xs font-bold text-cyan-300 border border-cyan-500/30">
-                    {tftStats.in_stock} มีของ
-                  </span>
-                </div>
-              </button>
-
-              <div
-                aria-disabled="true"
-                className="relative overflow-hidden rounded-2xl border border-slate-800/80 bg-[#0b111e]/80 p-4 sm:p-5 text-left opacity-65 cursor-not-allowed select-none"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={ROBLOX_ICON_URL}
-                      alt="Roblox"
-                      className="h-12 w-12 shrink-0 rounded-2xl object-cover border border-slate-700"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-display text-base font-bold text-slate-300 truncate">
-                        Roblox
-                      </div>
-                      <div className="text-[11px] text-slate-500 line-clamp-1">
-                        ไอดี / ไอเทม / เติมเกม
-                      </div>
-                    </div>
-                  </div>
-                  <span className="shrink-0 rounded-xl bg-slate-800 px-2.5 py-1 font-display text-[11px] font-semibold text-slate-400 border border-slate-700">
-                    เร็วๆ นี้
-                  </span>
-                </div>
+                    <span className="font-display text-xs sm:text-sm font-bold leading-snug text-slate-100 group-hover:text-cyan-300 transition-colors line-clamp-2 max-w-[180px]">
+                      {g.name}
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
-          </section>
-        )}
 
-        {/* ================= GOLDEN SPATULA SECTION ================= */}
-        {(activeTab === 'all' || activeTab === 'golden_spatula') && (
+            {/* ================= RECOMMENDED ITEMS (4 SECTIONS ON HOME) ================= */}
+            {(() => {
+              let rec = {
+                show_gs: true,
+                show_tft: true,
+                show_roblox: true,
+                show_robux: true,
+                gs_codes: [],
+                tft_ids: [],
+                roblox_codes: [],
+              };
+              try {
+                const parsed = JSON.parse(settings?.recommended_items_json || '{}');
+                rec = {
+                  show_gs: parsed.show_gs !== false,
+                  show_tft: parsed.show_tft !== false,
+                  show_roblox: parsed.show_roblox !== false,
+                  show_robux: parsed.show_robux !== false,
+                  gs_codes: Array.isArray(parsed.gs_codes) ? parsed.gs_codes : [],
+                  tft_ids: Array.isArray(parsed.tft_ids) ? parsed.tft_ids : [],
+                  roblox_codes: Array.isArray(parsed.roblox_codes) ? parsed.roblox_codes : [],
+                };
+              } catch {
+                // ignore
+              }
+              const rCfg = parseRobloxConfig(settings?.roblox_config_json);
+              const groupRate = Number(rCfg.group_rate) || 5;
+              const rplusRate = Number(rCfg.rplus_rate) || 4.5;
+
+              const pickGs = () => {
+                const avail = gsListings.filter((l) => l.status === 'available');
+                if (rec.gs_codes.length > 0) {
+                  const want = new Set(rec.gs_codes.map((c) => String(c).toUpperCase().trim()));
+                  const matched = gsListings.filter((l) => want.has(String(l.code || '').toUpperCase()));
+                  if (matched.length > 0) return matched.slice(0, 4);
+                }
+                return (avail.length > 0 ? avail : gsListings).slice(0, 4);
+              };
+
+              const pickTft = () => {
+                if (rec.tft_ids.length > 0) {
+                  const want = new Set(rec.tft_ids.map((v) => String(v).toLowerCase().trim()));
+                  const matched = tftChibis.filter(
+                    (c) =>
+                      want.has(String(c.id).toLowerCase()) ||
+                      want.has(String(c.name).toLowerCase())
+                  );
+                  if (matched.length > 0) return matched.slice(0, 4);
+                }
+                const inStock = tftChibis.filter((c) => c.in_stock && Number(c.stock_count || 0) > 0);
+                return (inStock.length > 0 ? inStock : tftChibis).slice(0, 4);
+              };
+
+              const pickRoblox = () => {
+                const avail = robloxListings.filter((l) => l.status === 'available');
+                if (rec.roblox_codes.length > 0) {
+                  const want = new Set(rec.roblox_codes.map((c) => String(c).toUpperCase().trim()));
+                  const matched = robloxListings.filter((l) => want.has(String(l.code || '').toUpperCase()));
+                  if (matched.length > 0) return matched.slice(0, 4);
+                }
+                return (avail.length > 0 ? avail : robloxListings).slice(0, 4);
+              };
+
+              const recGs = pickGs();
+              const recTft = pickTft();
+              const recRoblox = pickRoblox();
+              const robuxCards = [
+                {
+                  title: 'ลิงค์และเรทเติมโรกลุ่ม (Group)',
+                  sub: `เรท 1 บาท = ${groupRate} R$ • เข้ากลุ่มครบ 14 วัน`,
+                  badge: 'แบบกลุ่ม',
+                  to: '/roblox/topup',
+                },
+                {
+                  title: 'เรทเติมโรพลัส (R+)',
+                  sub: `เรท 1 บาท = ${rplusRate} R$`,
+                  badge: 'ส่งพลัส R+',
+                  to: '/roblox/topup',
+                },
+                {
+                  title: `กดเกมพาส Roblox`,
+                  sub: `เรทหาร ${Number(rCfg.gamepass_rate) || 5} • เลือกแมพหรือคำนวณเองได้`,
+                  badge: 'Gift Gamepass',
+                  to: '/roblox/gamepass',
+                },
+                {
+                  title: 'ดูเพิ่มเติม →',
+                  sub: 'ดูเรทเติมโรบัค คำนวณราคา และบริการ Roblox ทั้งหมด',
+                  badge: 'See More',
+                  to: '/roblox/topup',
+                  isSeeMore: true,
+                },
+              ];
+
+              return (
+                <div className="space-y-8 pt-2">
+                  {/* 1. Recommended Golden Spatula */}
+                  {rec.show_gs && recGs.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <img src={GS_ICON_URL} alt="" className="h-6 w-6 rounded-lg object-cover" />
+                          <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                            สินค้าแนะนำ — ไอดีเกม Golden Spatula
+                          </h3>
+                        </div>
+                        <Link
+                          to="/golden-spatula"
+                          className="text-xs font-bold text-cyan-400 hover:text-cyan-300"
+                        >
+                          ดูทั้งหมด →
+                        </Link>
+                      </div>
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                        {recGs.map((listing) => (
+                          <GsListingCard
+                            key={listing.id}
+                            listing={listing}
+                            minInstallmentPrice={minInstallmentPrice}
+                            onSelect={setSelectedGs}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. Recommended TFT */}
+                  {rec.show_tft && recTft.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <img src={TFT_ICON_URL} alt="" className="h-6 w-6 rounded-lg object-cover" />
+                          <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                            สินค้าแนะนำ — ไอดีเกม TFT
+                          </h3>
+                        </div>
+                        <Link
+                          to="/tft"
+                          className="text-xs font-bold text-cyan-400 hover:text-cyan-300"
+                        >
+                          ดูทั้งหมด →
+                        </Link>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+                        {recTft.map((chibi) => (
+                          <TftChibiCard key={chibi.id} chibi={chibi} onSelect={setSelectedTft} />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. Recommended Roblox Accounts */}
+                  {rec.show_roblox && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <img src={ROBLOX_ICON_URL} alt="" className="h-6 w-6 rounded-lg object-cover" />
+                        <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                          สินค้าแนะนำ — ไอดีเกม Roblox แมพต่างๆ
+                        </h3>
+                      </div>
+                      <Link
+                        to="/roblox/accounts"
+                        className="text-xs font-bold text-cyan-400 hover:text-cyan-300"
+                      >
+                        ดูทั้งหมด →
+                      </Link>
+                    </div>
+                    {recRoblox.length > 0 ? (
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                        {recRoblox.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setSelectedGs(item)}
+                            className="group flex flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#0e1526] text-left transition hover:-translate-y-1 hover:border-cyan-400/70"
+                          >
+                            <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#070b13]">
+                              {item.images?.[0] ? (
+                                <img
+                                  src={item.images[0]}
+                                  alt={item.title}
+                                  className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-slate-600">
+                                  <Gamepad2 className="h-8 w-8" />
+                                </div>
+                              )}
+                              <span className="absolute left-2 top-2 rounded-md bg-black/80 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                                {item.code}
+                              </span>
+                            </div>
+                            <div className="p-3 space-y-1">
+                              {item.rank_label && (
+                                <span className="inline-block rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">
+                                  {item.rank_label}
+                                </span>
+                              )}
+                              <div className="line-clamp-1 font-display text-xs sm:text-sm font-bold text-white">
+                                {item.title}
+                              </div>
+                              <div className="font-display text-sm font-extrabold text-emerald-300">
+                                {formatBaht(item.price_cash)}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <Link
+                        to="/roblox/accounts"
+                        className="flex items-center justify-between rounded-2xl border border-slate-800 bg-[#0e1526] px-5 py-4 hover:border-cyan-500/50 transition"
+                      >
+                        <div className="flex items-center gap-3">
+                          <img src="/map-bloxfruits.jpg" alt="" className="h-10 w-10 rounded-xl object-cover" />
+                          <img src="/map-kinglegacy.jpg" alt="" className="h-10 w-10 rounded-xl object-cover" />
+                          <div>
+                            <div className="font-display text-sm font-bold text-white">
+                              เลือกดูไอดีเกม Roblox ตามแมพ (Blox Fruits, King Legacy ฯลฯ)
+                            </div>
+                            <div className="text-xs text-slate-400">
+                              คลิกเพื่อเลือกแมพหรือสอบถามแอดมินได้เลยครับ
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-bold text-cyan-400 shrink-0">เข้าดู →</span>
+                      </Link>
+                    )}
+                  </div>
+                  )}
+
+                  {/* 4. Recommended Robux Topup */}
+                  {rec.show_robux && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <img src={ROBUX_ICON_URL} alt="" className="h-6 w-6 rounded-full object-contain" />
+                        <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                          สินค้าแนะนำ — เติมโรบัค &amp; กดเกมพาส (ไม่อัตโนมัติ)
+                        </h3>
+                      </div>
+                      <Link
+                        to="/roblox/topup"
+                        className="text-xs font-bold text-cyan-400 hover:text-cyan-300"
+                      >
+                        ดูทั้งหมด →
+                      </Link>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {robuxCards.map((rc, idx) => (
+                        <Link
+                          key={idx}
+                          to={rc.to}
+                          className="group flex flex-col justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0e1526] p-4 transition hover:-translate-y-1 hover:border-emerald-400/60"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <img
+                              src={ROBUX_ICON_URL}
+                              alt="Robux"
+                              className="h-10 w-10 object-contain"
+                            />
+                            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/30">
+                              {rc.badge}
+                            </span>
+                          </div>
+                          <div>
+                            <div className="font-display text-sm font-bold text-white group-hover:text-emerald-300 transition">
+                              {rc.title}
+                            </div>
+                            <div className="mt-0.5 text-xs text-slate-400">{rc.sub}</div>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                  )}
+                </div>
+              );
+            })()}
+          </section>
+          );
+        })()}
+
+        {/* ================= GOLDEN SPATULA SECTION (ONLY ON /products OR /golden-spatula) ================= */}
+        {((pageMode === 'products' && activeTab === 'all') || activeTab === 'golden_spatula') && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -330,7 +691,7 @@ export default function StorefrontPage() {
                   className="h-6 w-6 rounded-lg object-cover border border-amber-400/40"
                 />
                 <h2 className="font-display text-xl font-bold text-white">
-                  Golden Spatula Accounts
+                  ไอดีเกม Golden Spatula
                 </h2>
                 <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
                   {filteredAndSortedGs.length} รายการ
@@ -568,14 +929,22 @@ export default function StorefrontPage() {
         {activeTab === 'tft' && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <Sparkles className="h-5 w-5 text-cyan-400" />
                 <h2 className="font-display text-xl font-bold text-white">
-                  Teamfight Tactics (TFT)
+                  ไอดีเกม TFT (Teamfight Tactics)
                 </h2>
                 <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300 border border-emerald-500/30">
                   มีของ {tftStats.in_stock} / {tftStats.total} ตัว
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setTftGuideOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-400/15 px-3 py-1.5 font-display text-xs font-bold text-amber-300 transition hover:bg-amber-400/25 hover:border-amber-300"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  ตัวอย่าง / วิธีใช้งาน
+                </button>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -657,6 +1026,18 @@ export default function StorefrontPage() {
             )}
           </section>
         )}
+        {/* ================= ROBLOX SECTION ================= */}
+        {activeTab === 'roblox' && (
+          <RobloxSection
+            settings={settings}
+            initialService={initialRobloxService}
+            robloxListings={robloxListings}
+            loadingListings={robloxLoading}
+            onSelectListing={setSelectedGs}
+            onContact={openContact}
+          />
+        )}
+
         {/* ================= FAQ SECTION ================= */}
         {(() => {
           let faqs = [];
@@ -725,10 +1106,12 @@ export default function StorefrontPage() {
             >
               ติดต่อร้านค้า
             </button>
-            <Link to="/admin" className="inline-flex items-center gap-1 hover:text-slate-300">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Admin
-            </Link>
+            {user?.role === 'admin' && (
+              <Link to="/admin" className="inline-flex items-center gap-1 text-amber-300 hover:underline">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Admin
+              </Link>
+            )}
           </div>
         </div>
       </footer>
@@ -742,14 +1125,52 @@ export default function StorefrontPage() {
       />
       <TftDetailModal
         chibi={selectedTft}
+        user={user}
         onClose={() => setSelectedTft(null)}
         onContact={openContact}
+        onRequireAuth={() => {
+          setSelectedTft(null);
+          setAuthModalMode('login');
+          setAuthModalOpen(true);
+        }}
+        onOpenGuide={() => setTftGuideOpen(true)}
+        onPurchased={(res) => {
+          if (typeof res?.remaining_points === 'number') {
+            setUser((prev) => (prev ? { ...prev, points: res.remaining_points } : prev));
+          }
+          loadUserSession();
+          fetchTft();
+        }}
+      />
+      <TftGuideModal
+        open={tftGuideOpen}
+        onClose={() => setTftGuideOpen(false)}
+        guideText={settings?.tft_guide_text || ''}
+        youtubeUrl={settings?.tft_guide_youtube_url || ''}
       />
       <ContactModal
         open={contactOpen}
         onClose={() => setContactOpen(false)}
         summaryText={contactText}
         settings={settings}
+      />
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        turnstileSiteKey={settings?.turnstile_site_key || ''}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthed={(u) => {
+          setUser(u);
+          loadUserSession();
+        }}
+      />
+      <WalletModal
+        open={walletOpen}
+        initialTab={walletTab}
+        onClose={() => setWalletOpen(false)}
+        user={user}
+        transactions={userTransactions}
+        orders={userOrders}
       />
     </div>
   );

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getSetting } from './db.js';
+import { db, getSetting } from './db.js';
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -41,9 +41,80 @@ export function verifyAdminToken(token) {
 export function requireAdmin(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!verifyAdminToken(token)) {
-    return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมินก่อน' });
+  if (verifyAdminToken(token)) {
+    return next();
   }
+  // Also allow logged-in user whose DB role is 'admin' (e.g. username "rexiz")
+  const user = verifyUserToken(token);
+  if (user) {
+    const row = db.prepare('SELECT id, username, role FROM users WHERE id = ?').get(user.id);
+    if (row && row.role === 'admin') {
+      req.user = row;
+      return next();
+    }
+  }
+  return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบแอดมินก่อน' });
+}
+
+const USER_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
+
+export function signUserToken(user) {
+  const secret = getSetting('auth_secret');
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'user',
+      uid: user.id,
+      username: user.username,
+      userRole: user.role || 'user',
+      exp: Date.now() + USER_TOKEN_TTL_MS,
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyUserToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const secret = getSetting('auth_secret');
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (
+      parsed.role === 'user' &&
+      typeof parsed.uid === 'number' &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    ) {
+      return { id: parsed.uid, username: parsed.username };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function requireUser(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const user = verifyUserToken(token);
+  if (!user) {
+    return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบสมาชิกก่อน' });
+  }
+  req.user = user;
   next();
 }
 

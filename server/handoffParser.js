@@ -54,6 +54,68 @@ export function buildListingSearchText({ code, title, rank_label, bind_status, d
     .join(' ');
 }
 
+function editDistanceAtMost(a, b, maxDist) {
+  if (Math.abs(a.length - b.length) > maxDist) return false;
+  const m = a.length;
+  const n = b.length;
+  let prev = new Array(n + 1);
+  let curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (curr[j] < rowMin) rowMin = curr[j];
+    }
+    if (rowMin > maxDist) return false;
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n] <= maxDist;
+}
+
+function normalizeOcrConfusions(str = '') {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\beco\b/g, 'ego')
+    .replace(/\b(?:lonic|lonie|ionie|1onic)\b/g, 'ionic')
+    .replace(/\bchbi\b/g, 'chibi');
+}
+
+/**
+ * OCR-tolerant search matcher:
+ * - Normalizes known OCR typos (e.g. ECO -> EGO, lonic/lonie -> ionic)
+ * - Exact substring match for all tokens
+ * - Allows Levenshtein distance <= 1 only for longer Latin words (>= 5 chars) to avoid 3-letter false positives.
+ */
+export function fuzzyMatchSearchText(searchText, rawQuery) {
+  const cleanQuery = normalizeOcrConfusions(rawQuery)
+    .replace(/['’\-_]+/g, ' ')
+    .trim();
+  if (!cleanQuery) return true;
+
+  const rawTokens = cleanQuery.split(/\s+/).filter(Boolean);
+  if (!rawTokens.length) return true;
+
+  const hay = normalizeOcrConfusions(searchText);
+  const hayWords = hay.split(/[^a-z0-9ก-๙]+/).filter((w) => w.length >= 4);
+
+  return rawTokens.every((tok) => {
+    if (hay.includes(tok)) return true;
+    if (/^[a-z0-9]{5,}$/.test(tok)) {
+      const maxDist = tok.length >= 8 ? 2 : 1;
+      return hayWords.some((w) => {
+        if (w.length < 4) return false;
+        if (w.includes(tok)) return true;
+        return editDistanceAtMost(tok, w, maxDist);
+      });
+    }
+    return false;
+  });
+}
+
 function extractRoundTimestamp(filename, data) {
   const pathMatch = String(filename || '').match(/(\d{8}_\d{6}(?:_\d+)?)/);
   if (pathMatch) return pathMatch[1];

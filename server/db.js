@@ -87,7 +87,157 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_tft_chibis_stock ON tft_chibis (in_stock, name);
+
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'user',
+    password_hash TEXT NOT NULL,
+    points INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS topup_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    method TEXT NOT NULL,
+    trans_ref TEXT UNIQUE,
+    amount INTEGER NOT NULL DEFAULT 0,
+    points_delta INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'completed',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_topup_user_created ON topup_transactions (user_id, id DESC);
+
+  CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_code TEXT NOT NULL DEFAULT '',
+    item_title TEXT NOT NULL,
+    price_points INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'completed',
+    delivery_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders (user_id, id DESC);
+
+  CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    otp_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS tft_stock_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chibi_id TEXT NOT NULL REFERENCES tft_chibis(id) ON DELETE CASCADE,
+    delivery_line TEXT NOT NULL,
+    dedupe_key TEXT UNIQUE,
+    status TEXT NOT NULL DEFAULT 'available',
+    sold_to_user_id INTEGER,
+    order_id INTEGER,
+    created_at TEXT NOT NULL,
+    sold_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_tft_stock_chibi_status ON tft_stock_items (chibi_id, status, id ASC);
+
+  CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL DEFAULT 'event',
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    cover_image TEXT NOT NULL DEFAULT '',
+    published INTEGER NOT NULL DEFAULT 1,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_posts_type_pub ON posts (type, published, pinned DESC, id DESC);
+
+  CREATE TABLE IF NOT EXISTS sales_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    section TEXT NOT NULL DEFAULT 'roblox',
+    title TEXT NOT NULL,
+    revenue INTEGER NOT NULL DEFAULT 0,
+    cost INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    sold_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sales_section_date ON sales_records (section, sold_at DESC);
+
+  CREATE TABLE IF NOT EXISTS monthly_expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    amount INTEGER NOT NULL DEFAULT 0,
+    month TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
 `);
+
+// Safe migrations for existing DBs
+try {
+  const userCols = db.prepare('PRAGMA table_info(users)').all();
+  if (!userCols.some((c) => c.name === 'email')) {
+    db.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+  }
+  if (!userCols.some((c) => c.name === 'role')) {
+    db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+  }
+  // Ensure owner username "rexiz" always has admin role if already registered
+  db.prepare("UPDATE users SET role = 'admin' WHERE LOWER(username) = 'rexiz'").run();
+} catch {
+  // ignore
+}
+
+// Safe migration: add stock_count to tft_chibis if missing
+try {
+  const cols = db.prepare('PRAGMA table_info(tft_chibis)').all();
+  if (!cols.some((c) => c.name === 'stock_count')) {
+    db.exec('ALTER TABLE tft_chibis ADD COLUMN stock_count INTEGER NOT NULL DEFAULT 0');
+  }
+} catch {
+  // ignore
+}
+
+// Safe migration: add images_json & meta_json to posts if missing
+try {
+  const postCols = db.prepare('PRAGMA table_info(posts)').all();
+  if (!postCols.some((c) => c.name === 'images_json')) {
+    db.exec("ALTER TABLE posts ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!postCols.some((c) => c.name === 'meta_json')) {
+    db.exec("ALTER TABLE posts ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'");
+  }
+} catch {
+  // ignore
+}
+
+// Safe migration: add cost_price & sold_at to listings if missing
+try {
+  const listCols = db.prepare('PRAGMA table_info(listings)').all();
+  if (!listCols.some((c) => c.name === 'cost_price')) {
+    db.exec('ALTER TABLE listings ADD COLUMN cost_price INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!listCols.some((c) => c.name === 'sold_at')) {
+    db.exec("ALTER TABLE listings ADD COLUMN sold_at TEXT NOT NULL DEFAULT ''");
+  }
+} catch {
+  // ignore
+}
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -115,10 +265,67 @@ const DEFAULT_SETTINGS = {
   contact_facebook_url: '',
   contact_line_name: 'LINE Official',
   contact_line_url: '',
+  contact_discord_name: 'Discord REXIZSHOP',
+  contact_discord_url: '',
   contract_site_url: '',
+  home_slides_json: '[]',
+  tft_unit_cost: '0',
+  recommended_items_json: JSON.stringify({
+    show_gs: true,
+    show_tft: true,
+    show_roblox: true,
+    show_robux: true,
+    gs_codes: [],
+    tft_ids: [],
+    roblox_codes: [],
+  }),
+  roblox_config_json: JSON.stringify({
+    groups: [
+      { name: 'REXIZSHOP Group 1', url: 'https://www.roblox.com/groups/' },
+    ],
+    group_rate: 5,
+    group_note: 'ลูกค้าต้องเข้ากลุ่ม Roblox ครบ 14 วันก่อน จึงจะสามารถรับโรบัคแบบกลุ่มได้',
+    rplus_rate: 4.5,
+    rplus_packages: [10, 20, 50, 100, 200, 500, 1000],
+    rplus_note: 'บัญชี Roblox ต้องมีอายุบัญชี 16+ ปีขึ้นไป และต้องไม่ติด Limit Receiver',
+    rplus_check_guide:
+      'วิธีเช็กอายุบัญชี 16+ และ Limit Receiver:\n1. เข้าแอปหรือเว็บ Roblox → ไปที่ Settings (การตั้งค่า) → Account Info (ข้อมูลบัญชี)\n2. ตรวจสอบวันเกิด (Birthday) ว่าอายุเกิน 16 ปีบริบูรณ์ขึ้นไปหรือไม่\n3. หากเพิ่งรับ Robux แบบ R+ ไปจำนวนมากภายในเดือนเดียวกัน อาจติด Limit Receiver ให้แคปหน้าจอหรือทักสอบถามแอดมินเพื่อช่วยเช็กก่อนสั่งซื้อครับ',
+    gamepass_rate: 5,
+    account_maps: [
+      { map: 'Blox Fruits', image: '/map-bloxfruits.jpg' },
+      { map: 'King Legacy', image: '/map-kinglegacy.jpg' },
+    ],
+    gamepass_maps: [
+      {
+        map: 'Blox Fruits',
+        image: '/map-bloxfruits.jpg',
+        items: [
+          { name: '2x Mastery', robux: 450, image: '' },
+          { name: '2x Money', robux: 450, image: '' },
+          { name: 'Fast Boats', robux: 350, image: '' },
+          { name: '2x Boss Drops', robux: 350, image: '' },
+          { name: '+1 Fruit Storage', robux: 400, image: '' },
+          { name: 'Dark Blade', robux: 1200, image: '' },
+          { name: 'Fruit Notifier', robux: 2700, image: '' },
+        ],
+      },
+      {
+        map: 'King Legacy',
+        image: '/map-kinglegacy.jpg',
+        items: [
+          { name: '2x Money', robux: 350, image: '' },
+          { name: '2x Drop', robux: 450, image: '' },
+          { name: 'Fruit Position', robux: 1500, image: '' },
+        ],
+      },
+    ],
+  }),
   tft_sheet_csv_url: '',
   tft_last_riot_sync: '',
   tft_last_sheet_sync: '',
+  tft_guide_text: '1. กดสั่งซื้อจิบิที่ต้องการ (ระบบตัดพอยต์และส่งข้อมูล id:password:reward ให้อัตโนมัติทันที)\n2. นำ ID และ Password ที่ได้รับไปล็อกอินเข้าเกม Riot / Teamfight Tactics\n3. ตรวจสอบของในคลัง และเปลี่ยนรหัสผ่าน/ผูกเมลให้เรียบร้อย\n4. สามารถดูประวัติข้อมูลที่ซื้อย้อนหลังได้ตลอดเวลาในหน้า "ประวัติการสั่งซื้อ"',
+  tft_guide_youtube_url: '',
+  how_to_buy_gs_text: '1. เลือกไอดี Golden Spatula ที่ต้องการจากหน้า "สินค้าทั้งหมด" (สามารถค้นหาชื่อจิบิ, สนาม, หรือกรองระดับความแรร์ได้)\n2. กดปุ่ม "ติดต่อซื้อ / สอบถามไอดีนี้" ระบบจะคัดลอกรหัสไอดีและราคาให้อัตโนมัติ\n3. กดทักแชท Facebook ส่วนตัว (ตอบเร็วที่สุด) หรือ Fanpage REXIZSHOP แล้ววางข้อความส่งให้แอดมิน\n4. กรณีต้องการผ่อนชำระ: ดาวน์ขั้นต่ำ 30% ของราคาป้าย สามารถยื่นระยะเวลาผ่อนได้ และสามารถตรวจสอบตัวอย่างสัญญาผ่อนได้ก่อนตัดสินใจ',
   faq_items_json: JSON.stringify([
     {
       q: 'สั่งซื้อไอดีกับทางร้านต้องทำอย่างไร?',
@@ -246,15 +453,24 @@ export const PUBLIC_SETTING_KEYS = [
   'contact_facebook_url',
   'contact_line_name',
   'contact_line_url',
+  'contact_discord_name',
+  'contact_discord_url',
   'contract_site_url',
+  'home_slides_json',
+  'recommended_items_json',
+  'roblox_config_json',
   'tft_last_riot_sync',
   'tft_last_sheet_sync',
+  'tft_guide_text',
+  'tft_guide_youtube_url',
+  'how_to_buy_gs_text',
   'faq_items_json',
 ];
 
 export const ADMIN_EDITABLE_SETTING_KEYS = [
   ...PUBLIC_SETTING_KEYS,
   'tft_sheet_csv_url',
+  'tft_unit_cost',
 ];
 
 export function getPublicSettings() {

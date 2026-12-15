@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
   LogOut,
@@ -24,8 +24,31 @@ import {
   Search,
   Layers,
   X,
+  Users,
+  BookOpen,
+  Youtube,
+  Save,
+  DollarSign,
+  ReceiptText,
+  Wallet,
+  KeyRound,
+  Eye,
+  Gamepad2,
+  BarChart3,
+  TrendingUp,
+  TrendingDown,
+  Copy,
 } from 'lucide-react';
-import { api, getAdminToken, setAdminToken, formatBaht } from '../api.js';
+import {
+  api,
+  getAdminToken,
+  setAdminToken,
+  getUserToken,
+  formatBaht,
+  getYoutubeEmbedUrl,
+} from '../api.js';
+import { parseRobloxConfig } from '../components/RobloxSection.jsx';
+import RichPostContent from '../components/RichPostContent.jsx';
 
 const EMPTY_FORM = {
   id: null,
@@ -50,6 +73,7 @@ const EMPTY_FORM = {
 };
 
 export default function AdminPage() {
+  const navigate = useNavigate();
   const [authed, setAuthed] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [password, setPassword] = useState('');
@@ -74,6 +98,115 @@ export default function AdminPage() {
   const [bulkFiles, setBulkFiles] = useState([]); // Array<{ file, kind: 'image'|'info'|'price'|'unknown', code, price }>
   const [bulkImporting, setBulkImporting] = useState(false);
   const [bulkReport, setBulkReport] = useState(null);
+  const [syncingStatusJson, setSyncingStatusJson] = useState(false);
+
+  // Admin Users & Points
+  const [usersList, setUsersList] = useState([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [adjustingUserId, setAdjustingUserId] = useState(null);
+  const [pointsDeltaMap, setPointsDeltaMap] = useState({});
+  const [pointsNoteMap, setPointsNoteMap] = useState({});
+  const [selectedUserModal, setSelectedUserModal] = useState(null); // { user, orders, transactions }
+  const [loadingUserModal, setLoadingUserModal] = useState(false);
+  const [userModalTab, setUserModalTab] = useState('edit'); // edit | orders | topups
+  const [editUsername, setEditUsername] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editNewPassword, setEditNewPassword] = useState('');
+  const [savingUserEdit, setSavingUserEdit] = useState(false);
+
+  // Admin Posts (Events & Articles)
+  const EMPTY_POST = {
+    id: null,
+    type: 'event',
+    title: '',
+    summary: '',
+    content: '',
+    cover_image: '',
+    images: [],
+    meta: { reward: '', duration: '', schedule: '', join_label: '', join_url: '' },
+    published: true,
+    pinned: false,
+  };
+  const [postsList, setPostsList] = useState([]);
+  const [postForm, setPostForm] = useState(EMPTY_POST);
+  const [postFilter, setPostFilter] = useState('all'); // all | event | article
+  const [savingPost, setSavingPost] = useState(false);
+  const [uploadingPostCover, setUploadingPostCover] = useState(false);
+  const [uploadingPostImages, setUploadingPostImages] = useState(false);
+  const [showPostPreview, setShowPostPreview] = useState(false);
+  const postContentRef = useRef(null);
+
+  const insertPostMarkup = (before, after = '', placeholder = '') => {
+    const el = postContentRef.current;
+    const current = postForm.content || '';
+    if (!el) {
+      setPostForm((p) => ({ ...p, content: current + `${before}${placeholder}${after}` }));
+      return;
+    }
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? current.length;
+    const selected = current.slice(start, end) || placeholder;
+    const next = current.slice(0, start) + before + selected + after + current.slice(end);
+    setPostForm((p) => ({ ...p, content: next }));
+    setTimeout(() => {
+      el.focus();
+      const cursor = start + before.length + selected.length;
+      el.setSelectionRange(cursor, cursor);
+    }, 0);
+  };
+
+  // Admin Home Banner Slides
+  const [homeSlides, setHomeSlides] = useState([]);
+  const [uploadingSlide, setUploadingSlide] = useState(false);
+  const [savingSlides, setSavingSlides] = useState(false);
+
+  // Admin Recommended Items
+  const [recShowGs, setRecShowGs] = useState(true);
+  const [recShowTft, setRecShowTft] = useState(true);
+  const [recShowRoblox, setRecShowRoblox] = useState(true);
+  const [recShowRobux, setRecShowRobux] = useState(true);
+  const [recGsText, setRecGsText] = useState('');
+  const [recTftText, setRecTftText] = useState('');
+  const [recRobloxText, setRecRobloxText] = useState('');
+  const [savingRec, setSavingRec] = useState(false);
+
+  // Admin AI Post JSON Importer
+  const [aiPostJsonText, setAiPostJsonText] = useState('');
+
+  // Admin Sales & Profit Dashboard
+  const [dashDate, setDashDate] = useState(() => {
+    const th = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    return th.toISOString().slice(0, 10);
+  });
+  const [dashMonth, setDashMonth] = useState(() => {
+    const th = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    return th.toISOString().slice(0, 7);
+  });
+  const [dashData, setDashData] = useState(null);
+  const [loadingDash, setLoadingDash] = useState(false);
+  const [tftUnitCostInput, setTftUnitCostInput] = useState('0');
+  const [saleForm, setSaleForm] = useState({
+    section: 'roblox',
+    title: '',
+    revenue: '',
+    cost: '',
+    note: '',
+    sold_at: new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10),
+  });
+  const [savingSale, setSavingSale] = useState(false);
+  const [expenseForm, setExpenseForm] = useState({
+    title: '',
+    amount: '',
+    recurring: true,
+    note: '',
+  });
+  const [savingExpense, setSavingExpense] = useState(false);
+
+  // Admin Roblox Config
+  const [robloxCfg, setRobloxCfg] = useState(() => parseRobloxConfig(''));
+  const [robloxPackagesText, setRobloxPackagesText] = useState('10, 20, 50, 100, 200, 500, 1000');
+  const [robloxMapsJsonText, setRobloxMapsJsonText] = useState('[]');
+  const [savingRobloxCfg, setSavingRobloxCfg] = useState(false);
 
   // Editor
   const [form, setForm] = useState(EMPTY_FORM);
@@ -86,12 +219,26 @@ export default function AdminPage() {
   const [uploadedPriceFileName, setUploadedPriceFileName] = useState('');
   const [savingListing, setSavingListing] = useState(false);
 
-  // TFT Sync
-  const [tftStats, setTftStats] = useState({ total: 0, in_stock: 0 });
+  // TFT Sync & Price/Stock Manager
+  const [tftStats, setTftStats] = useState({ total: 0, in_stock: 0, total_available_items: 0, total_sold_items: 0 });
+  const [tftChibisAdmin, setTftChibisAdmin] = useState([]);
+  const [tftPriceMap, setTftPriceMap] = useState({});
+  const [tftSearch, setTftSearch] = useState('');
+  const [tftStockFilter, setTftStockFilter] = useState('all'); // all | in_stock
+  const [tftBulkPrice, setTftBulkPrice] = useState('');
+  const [savingTftPriceId, setSavingTftPriceId] = useState(null);
+  const [savingTftBulk, setSavingTftBulk] = useState(false);
+  const [clearingTftStock, setClearingTftStock] = useState(false);
+  const [savingTftGuide, setSavingTftGuide] = useState(false);
   const [sheetUrl, setSheetUrl] = useState('');
   const [syncingRiot, setSyncingRiot] = useState(false);
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [sheetSyncReport, setSheetSyncReport] = useState(null);
+  const [tftJsonText, setTftJsonText] = useState('');
+  const [tftJsonMode, setTftJsonMode] = useState('add');
+  const [tftJsonDefaultPrice, setTftJsonDefaultPrice] = useState('');
+  const [importingTftJson, setImportingTftJson] = useState(false);
+  const [tftJsonReport, setTftJsonReport] = useState(null);
 
   // Settings
   const [settings, setSettings] = useState({});
@@ -106,29 +253,78 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
-    if (!getAdminToken()) {
+    if (!getAdminToken() && !getUserToken()) {
       setCheckingAuth(false);
       return;
     }
     api
       .adminMe()
       .then(() => setAuthed(true))
-      .catch(() => setAdminToken(''))
+      .catch(() => {
+        if (getAdminToken()) setAdminToken('');
+      })
       .finally(() => setCheckingAuth(false));
   }, []);
 
   const loadDashboardData = useCallback(async () => {
     setLoadingListings(true);
     try {
-      const [listData, setData, tftData] = await Promise.all([
+      const [listData, setData, tftData, userData, postsData] = await Promise.all([
         api.getAdminListings(),
         api.getAdminSettings(),
-        api.getTftChibis({ show_all: true }),
+        api.getAdminTftChibis().catch(() => ({ chibis: [], stats: {} })),
+        api.getAdminUsers().catch(() => ({ users: [] })),
+        api.getAdminPosts().catch(() => ({ posts: [] })),
       ]);
       setListings(listData.listings || []);
       setSettings(setData || {});
       setSheetUrl(setData?.tft_sheet_csv_url || '');
-      setTftStats(tftData.stats || { total: 0, in_stock: 0 });
+      const rCfg = parseRobloxConfig(setData?.roblox_config_json);
+      setRobloxCfg(rCfg);
+      setRobloxPackagesText((rCfg.rplus_packages || []).join(', '));
+      setRobloxMapsJsonText(JSON.stringify(rCfg.gamepass_maps || [], null, 2));
+      try {
+        const sl = JSON.parse(setData?.home_slides_json || '[]');
+        setHomeSlides(Array.isArray(sl) ? sl : []);
+      } catch {
+        setHomeSlides([]);
+      }
+      try {
+        const rec = JSON.parse(setData?.recommended_items_json || '{}');
+        setRecShowGs(rec.show_gs !== false);
+        setRecShowTft(rec.show_tft !== false);
+        setRecShowRoblox(rec.show_roblox !== false);
+        setRecShowRobux(rec.show_robux !== false);
+        setRecGsText(Array.isArray(rec.gs_codes) ? rec.gs_codes.join(', ') : '');
+        setRecTftText(Array.isArray(rec.tft_ids) ? rec.tft_ids.join(', ') : '');
+        setRecRobloxText(Array.isArray(rec.roblox_codes) ? rec.roblox_codes.join(', ') : '');
+      } catch {
+        setRecShowGs(true);
+        setRecShowTft(true);
+        setRecShowRoblox(true);
+        setRecShowRobux(true);
+        setRecGsText('');
+        setRecTftText('');
+        setRecRobloxText('');
+      }
+      setTftUnitCostInput(String(setData?.tft_unit_cost ?? '0'));
+      const chibisList = tftData.chibis || [];
+      setTftChibisAdmin(chibisList);
+      setTftPriceMap((prev) => {
+        const next = { ...prev };
+        for (const c of chibisList) {
+          next[c.id] = c.price_cash ?? '';
+        }
+        return next;
+      });
+      setTftStats({
+        total: tftData.stats?.total_chibis ?? chibisList.length,
+        in_stock: tftData.stats?.in_stock_chibis ?? 0,
+        total_available_items: tftData.stats?.total_available_items ?? 0,
+        total_sold_items: tftData.stats?.total_sold_items ?? 0,
+      });
+      setUsersList(userData.users || []);
+      setPostsList(postsData.posts || []);
     } catch (err) {
       if (err.status === 401) {
         setAdminToken('');
@@ -225,6 +421,453 @@ export default function AdminPage() {
   const handleLogout = () => {
     setAdminToken('');
     setAuthed(false);
+    navigate('/', { replace: true });
+  };
+
+  const openUserManager = async (u, initialTab = 'edit') => {
+    setUserModalTab(initialTab);
+    setEditUsername(u.username || '');
+    setEditEmail(u.email || '');
+    setEditNewPassword('');
+    setSelectedUserModal({ user: u, orders: [], transactions: [] });
+    setLoadingUserModal(true);
+    try {
+      const data = await api.getAdminUserDetails(u.id);
+      setSelectedUserModal(data);
+      setEditUsername(data.user?.username || '');
+      setEditEmail(data.user?.email || '');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setLoadingUserModal(false);
+    }
+  };
+
+  const handleSaveUserEdit = async (e) => {
+    e.preventDefault();
+    if (!selectedUserModal?.user?.id) return;
+    setSavingUserEdit(true);
+    try {
+      const payload = {
+        username: editUsername.trim(),
+        email: editEmail.trim(),
+      };
+      if (editNewPassword.trim()) {
+        payload.new_password = editNewPassword;
+      }
+      const res = await api.updateAdminUser(selectedUserModal.user.id, payload);
+      setSelectedUserModal((prev) => (prev ? { ...prev, user: res.user } : prev));
+      setEditNewPassword('');
+      showToast('บันทึกข้อมูลสมาชิกเรียบร้อย');
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingUserEdit(false);
+    }
+  };
+
+  const handleUploadPostCover = async (e) => {
+    const files = e.target.files;
+    if (!files?.length) return;
+    setUploadingPostCover(true);
+    try {
+      const res = await api.uploadImages([files[0]]);
+      const url = (res.images || res.urls || [])[0] || '';
+      if (url) {
+        setPostForm((p) => ({ ...p, cover_image: url }));
+        showToast('อัปโหลดรูปปกเรียบร้อย');
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setUploadingPostCover(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleUploadPostImages = async (e) => {
+    const files = e.target.files;
+    if (!files?.length) return;
+    setUploadingPostImages(true);
+    try {
+      const res = await api.uploadImages(Array.from(files));
+      const urls = res.images || res.urls || [];
+      if (urls.length > 0) {
+        setPostForm((p) => ({ ...p, images: [...(p.images || []), ...urls] }));
+        showToast(`อัปโหลดรูปประกอบเพิ่ม ${urls.length} รูปเรียบร้อย`);
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setUploadingPostImages(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleUploadHomeSlide = async (e) => {
+    const files = e.target.files;
+    if (!files?.length) return;
+    setUploadingSlide(true);
+    try {
+      const res = await api.uploadImages(Array.from(files));
+      const urls = res.images || res.urls || [];
+      if (urls.length > 0) {
+        setHomeSlides((prev) => [
+          ...prev,
+          ...urls.map((u) => ({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            image_url: u,
+            link_url: '',
+            title: '',
+          })),
+        ]);
+        showToast(`อัปโหลดรูปสไลด์ ${urls.length} รูปแล้ว (อย่าลืมกดบันทึกสไลด์)`);
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setUploadingSlide(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveHomeSlides = async () => {
+    setSavingSlides(true);
+    try {
+      const cleaned = homeSlides.filter((s) => s.image_url && s.image_url.trim());
+      const updated = await api.saveAdminSettings({
+        home_slides_json: JSON.stringify(cleaned),
+      });
+      setSettings(updated);
+      setHomeSlides(cleaned);
+      showToast('บันทึกสไลด์แบนเนอร์หน้าแรกเรียบร้อย');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingSlides(false);
+    }
+  };
+
+  const handleSaveRecommended = async () => {
+    setSavingRec(true);
+    try {
+      const splitList = (txt) =>
+        String(txt || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      const payload = {
+        show_gs: recShowGs,
+        show_tft: recShowTft,
+        show_roblox: recShowRoblox,
+        show_robux: recShowRobux,
+        gs_codes: splitList(recGsText),
+        tft_ids: splitList(recTftText),
+        roblox_codes: splitList(recRobloxText),
+      };
+      const updated = await api.saveAdminSettings({
+        recommended_items_json: JSON.stringify(payload),
+      });
+      setSettings(updated);
+      showToast('บันทึกการตั้งค่าสินค้าแนะนำหน้าแรกเรียบร้อย');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingRec(false);
+    }
+  };
+
+  const toggleCsvToken = (currentText, setter, token, maxCount = 4) => {
+    const list = String(currentText || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const existsIdx = list.findIndex((x) => x.toLowerCase() === token.toLowerCase());
+    if (existsIdx >= 0) {
+      list.splice(existsIdx, 1);
+    } else {
+      if (list.length >= maxCount) {
+        showToast(`เลือกได้สูงสุด ${maxCount} รายการต่อหมวด`, 'error');
+        return;
+      }
+      list.push(token);
+    }
+    setter(list.join(', '));
+  };
+
+  const loadDashboardStats = useCallback(async (monthVal, dateVal) => {
+    setLoadingDash(true);
+    try {
+      const data = await api.getAdminDashboard(monthVal, dateVal);
+      setDashData(data);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setLoadingDash(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authed && tab === 'dashboard') {
+      loadDashboardStats(dashMonth, dashDate);
+    }
+  }, [authed, tab, dashMonth, dashDate, loadDashboardStats]);
+
+  const handleSaveTftUnitCost = async () => {
+    try {
+      const val = Math.max(0, Math.round(Number(tftUnitCostInput) || 0));
+      await api.saveAdminSettings({ tft_unit_cost: String(val) });
+      showToast(`บันทึกต้นทุนต่อไอดี TFT (${val.toLocaleString('th-TH')} บาท) เรียบร้อย`);
+      loadDashboardStats(dashMonth, dashDate);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleAddSaleRecord = async (e) => {
+    e.preventDefault();
+    if (!saleForm.title.trim()) {
+      showToast('กรุณาระบุชื่อรายการขาย', 'error');
+      return;
+    }
+    setSavingSale(true);
+    try {
+      await api.createSaleRecord({
+        ...saleForm,
+        revenue: Number(saleForm.revenue) || 0,
+        cost: Number(saleForm.cost) || 0,
+      });
+      setSaleForm((p) => ({ ...p, title: '', revenue: '', cost: '', note: '' }));
+      showToast('บันทึกรายการขายเรียบร้อย');
+      loadDashboardStats(dashMonth, dashDate);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingSale(false);
+    }
+  };
+
+  const handleDeleteSaleRecord = async (id) => {
+    if (!window.confirm('ยืนยันลบรายการขายนี้?')) return;
+    try {
+      await api.deleteSaleRecord(id);
+      showToast('ลบรายการขายแล้ว');
+      loadDashboardStats(dashMonth, dashDate);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleAddMonthlyExpense = async (e) => {
+    e.preventDefault();
+    if (!expenseForm.title.trim() || !Number(expenseForm.amount)) {
+      showToast('กรุณากรอกชื่อค่าใช้จ่ายและจำนวนเงิน', 'error');
+      return;
+    }
+    setSavingExpense(true);
+    try {
+      await api.createMonthlyExpense({
+        title: expenseForm.title.trim(),
+        amount: Number(expenseForm.amount),
+        month: expenseForm.recurring ? '' : dashMonth,
+        note: expenseForm.note.trim(),
+      });
+      setExpenseForm({ title: '', amount: '', recurring: true, note: '' });
+      showToast('เพิ่มค่าใช้จ่ายรายเดือนเรียบร้อย');
+      loadDashboardStats(dashMonth, dashDate);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingExpense(false);
+    }
+  };
+
+  const [dashSyncingJson, setDashSyncingJson] = useState(false);
+
+  const handleDashUploadStatusJson = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setDashSyncingJson(true);
+    try {
+      const text = await file.text();
+      const res = await api.syncListingsStatusJson(text);
+      showToast(
+        `ซิงค์ gs-status.json สำเร็จ: สถานะเปลี่ยน ${res.updated} • อัปเดตต้นทุน/วันที่ ${res.cost_updated || 0} รายการ`
+      );
+      await loadDashboardData();
+      await loadDashboardStats(dashMonth, dashDate);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setDashSyncingJson(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteMonthlyExpense = async (id) => {
+    if (!window.confirm('ยืนยันลบค่าใช้จ่ายนี้?')) return;
+    try {
+      await api.deleteMonthlyExpense(id);
+      showToast('ลบค่าใช้จ่ายแล้ว');
+      loadDashboardStats(dashMonth, dashDate);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const AI_ARTICLE_PROMPT = `ช่วยเขียนบทความ/กิจกรรมสำหรับเว็บ REXIZSHOP โดยตอบกลับเป็น JSON Object รูปแบบด้านล่างนี้เท่านั้น (ห้ามมีข้อความอื่นนอก JSON):
+
+{
+  "type": "article",
+  "title": "หัวข้อบทความภาษาไทยที่น่าสนใจ",
+  "summary": "คำอธิบายสั้นๆ 1-2 บรรทัด",
+  "cover_image": "https://ลิงก์รูปหน้าปก.jpg",
+  "content": "## หัวข้อย่อยที่ 1\\nเนื้อหาทั่วไป **ข้อความตัวหนา** และ [yellow]เน้นสีเหลืองทอง[/yellow] หรือ [cyan]เน้นสีฟ้า[/cyan]\\n\\n[img]https://ลิงก์รูปประกอบแทรกกลางบทความ.jpg[/img]\\n\\n## วิดีโอแนะนำ\\n[video]https://www.youtube.com/watch?v=VIDEO_ID[/video]\\n\\nดูเพิ่มเติมที่ [link=https://rexiz.net/tft]คลิกที่นี่[/link]",
+  "images": [
+    "https://ลิงก์รูปแกลเลอรีท้ายบทความ1.jpg",
+    "https://ลิงก์รูปแกลเลอรีท้ายบทความ2.jpg"
+  ],
+  "meta": {
+    "reward": "(ใส่เฉพาะถ้า type เป็น event)",
+    "duration": "(ใส่เฉพาะถ้า type เป็น event)",
+    "schedule": "(ใส่เฉพาะถ้า type เป็น event)",
+    "join_label": "ร่วมสนุกผ่านช่องทาง Facebook Page",
+    "join_url": ""
+  },
+  "published": true,
+  "pinned": false
+}
+
+หมายเหตุแท็กที่รองรับใน content:
+- ## หัวข้อย่อย
+- **ตัวหนา**
+- [yellow]...[/yellow], [cyan]...[/cyan], [green]...[/green], [red]...[/red]
+- [img]URL[/img] (แทรกรูปได้ไม่จำกัด)
+- [video]YouTube_URL หรือ MP4_URL[/video]
+- [link=URL]ข้อความลิงก์[/link]`;
+
+  const handleCopyAiPostPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(AI_ARTICLE_PROMPT);
+      showToast('คัดลอก Prompt + รูปแบบ JSON สำหรับ AI แล้ว! เอาไปวางให้ AI เขียนบทความได้เลย');
+    } catch {
+      showToast('คัดลอกไม่สำเร็จ', 'error');
+    }
+  };
+
+  const handleImportAiPostJson = () => {
+    try {
+      let cleaned = String(aiPostJsonText || '').trim();
+      cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const obj = JSON.parse(cleaned);
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        throw new Error('JSON ต้องเป็น Object ({ ... })');
+      }
+      setPostForm({
+        id: postForm.id,
+        type: obj.type === 'event' ? 'event' : 'article',
+        title: String(obj.title || ''),
+        summary: String(obj.summary || ''),
+        content: String(obj.content || ''),
+        cover_image: String(obj.cover_image || ''),
+        images: Array.isArray(obj.images) ? obj.images.filter((u) => typeof u === 'string' && u.trim()) : [],
+        meta: {
+          reward: String(obj.meta?.reward || ''),
+          duration: String(obj.meta?.duration || ''),
+          schedule: String(obj.meta?.schedule || ''),
+          join_label: String(obj.meta?.join_label || ''),
+          join_url: String(obj.meta?.join_url || ''),
+        },
+        published: obj.published !== false,
+        pinned: Boolean(obj.pinned),
+      });
+      setShowPostPreview(true);
+      showToast('นำเข้าบทความจาก AI JSON ลงฟอร์ม + เปิดตัวอย่างเรียบร้อย!');
+    } catch (err) {
+      showToast(`อ่าน JSON ไม่สำเร็จ: ${err.message}`, 'error');
+    }
+  };
+
+  const handleSavePost = async (e) => {
+    e.preventDefault();
+    if (!postForm.title.trim()) {
+      showToast('กรุณากรอกหัวข้อ', 'error');
+      return;
+    }
+    setSavingPost(true);
+    try {
+      if (postForm.id) {
+        await api.updatePost(postForm.id, postForm);
+        showToast('อัปเดตโพสต์เรียบร้อย');
+      } else {
+        await api.createPost(postForm);
+        showToast('สร้างโพสต์ใหม่เรียบร้อย');
+      }
+      setPostForm(EMPTY_POST);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingPost(false);
+    }
+  };
+
+  const handleDeletePost = async (post) => {
+    if (!window.confirm(`ยืนยันลบ "${post.title}"?`)) return;
+    try {
+      await api.deletePost(post.id);
+      if (postForm.id === post.id) setPostForm(EMPTY_POST);
+      showToast('ลบโพสต์เรียบร้อย');
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleSaveRobloxCfg = async (e) => {
+    e.preventDefault();
+    let parsedMaps = [];
+    try {
+      parsedMaps = JSON.parse(robloxMapsJsonText || '[]');
+      if (!Array.isArray(parsedMaps)) throw new Error('ข้อมูลแมพเกมพาสต้องเป็น JSON Array');
+    } catch (err) {
+      showToast(`JSON แมพเกมพาสไม่ถูกต้อง: ${err.message}`, 'error');
+      return;
+    }
+
+    const pkgs = robloxPackagesText
+      .split(/[,\s]+/)
+      .map((v) => Number(v.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+
+    const cleanedGroups = (robloxCfg.groups || [])
+      .map((g) => ({ name: String(g?.name || '').trim(), url: String(g?.url || '').trim() }))
+      .filter((g) => g.name || g.url);
+
+    const payloadCfg = {
+      ...robloxCfg,
+      groups: cleanedGroups,
+      group_rate: Number(robloxCfg.group_rate) || 5,
+      rplus_rate: Number(robloxCfg.rplus_rate) || 4.5,
+      rplus_packages: pkgs.length > 0 ? pkgs : [10, 20, 50, 100, 200, 500, 1000],
+      gamepass_rate: Number(robloxCfg.gamepass_rate) || 5,
+      gamepass_maps: parsedMaps,
+    };
+
+    setSavingRobloxCfg(true);
+    try {
+      const updated = await api.saveAdminSettings({
+        roblox_config_json: JSON.stringify(payloadCfg),
+      });
+      setSettings(updated);
+      setRobloxCfg(payloadCfg);
+      showToast('บันทึกการตั้งค่า Roblox เรียบร้อย');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingRobloxCfg(false);
+    }
   };
 
   // ========================
@@ -326,6 +969,53 @@ export default function AdminPage() {
       showToast(err.message, 'error');
     } finally {
       setBulkImporting(false);
+    }
+  };
+
+  const handleStatusJsonUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSyncingStatusJson(true);
+    try {
+      const text = await file.text();
+      const res = await api.syncListingsStatusJson(text);
+      showToast(`อัปเดตสถานะสำเร็จ: เปลี่ยน ${res.updated} ไอดี (คงเดิม ${res.unchanged} ไอดี)`);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSyncingStatusJson(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleChangeRole = async (userId, nextRole) => {
+    try {
+      await api.updateUserRole(userId, nextRole);
+      showToast(`อัปเดตสิทธิ์ผู้ใช้เป็น ${nextRole.toUpperCase()} เรียบร้อย`);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleAdjustPoints = async (userId) => {
+    const delta = parseInt(pointsDeltaMap[userId], 10);
+    if (!Number.isFinite(delta) || delta === 0) {
+      showToast('กรุณากรอกจำนวนพอยต์ (+ หรือ - เช่น 100 หรือ -50)', 'error');
+      return;
+    }
+    setAdjustingUserId(userId);
+    try {
+      await api.adjustUserPoints(userId, delta, pointsNoteMap[userId] || 'ปรับพอยต์โดยแอดมิน');
+      setPointsDeltaMap((p) => ({ ...p, [userId]: '' }));
+      setPointsNoteMap((p) => ({ ...p, [userId]: '' }));
+      showToast(`ปรับพอยต์ ${delta > 0 ? `+${delta}` : delta} เรียบร้อย`);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setAdjustingUserId(null);
     }
   };
 
@@ -596,6 +1286,119 @@ export default function AdminPage() {
     }
   };
 
+  const handleTftJsonFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setTftJsonText(text);
+      showToast(`โหลดไฟล์ ${file.name} แล้ว กดปุ่ม "นำเข้าและจับคู่ชื่อ" ด้านล่างได้เลย`);
+    } catch (err) {
+      showToast(`อ่านไฟล์ไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportTftJson = async () => {
+    if (!tftJsonText.trim()) {
+      showToast('กรุณาเลือกไฟล์หรือวาง JSON สต็อก TFT ก่อน', 'error');
+      return;
+    }
+    setImportingTftJson(true);
+    setTftJsonReport(null);
+    try {
+      const res = await api.importTftJson({
+        raw_json: tftJsonText,
+        mode: tftJsonMode,
+        default_price: tftJsonDefaultPrice ? Number(tftJsonDefaultPrice) : null,
+      });
+      setTftJsonReport(res);
+      showToast(
+        `นำเข้าสต็อก TFT สำเร็จ: เพิ่มใหม่ ${res.added_entries} ไอดี${
+          res.duplicate_skipped ? ` (ข้ามซ้ำ ${res.duplicate_skipped})` : ''
+        }`
+      );
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setImportingTftJson(false);
+    }
+  };
+
+  const handleSaveSingleTftPrice = async (chibiId) => {
+    const val = tftPriceMap[chibiId];
+    const num = Number(val);
+    if (!Number.isFinite(num) || num < 100) {
+      showToast('ราคาขั้นต่ำสำหรับ TFT คือ ฿100', 'error');
+      return;
+    }
+    setSavingTftPriceId(chibiId);
+    try {
+      await api.updateAdminTftChibi(chibiId, { price_cash: Math.round(num) });
+      showToast('บันทึกราคาเรียบร้อย');
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingTftPriceId(null);
+    }
+  };
+
+  const handleBulkSetTftPrice = async (scope) => {
+    const num = Number(tftBulkPrice);
+    if (!Number.isFinite(num) || num < 100) {
+      showToast('ราคาขั้นต่ำสำหรับ TFT คือ ฿100', 'error');
+      return;
+    }
+    const label = scope === 'all' ? 'จิบิทั้งหมดทุกตัว' : 'เฉพาะจิบิที่มีของในสต็อก';
+    if (!window.confirm(`ยืนยันตั้งราคา ${formatBaht(num)} ให้${label}?`)) return;
+    setSavingTftBulk(true);
+    try {
+      const res = await api.bulkUpdateTftPrices({ scope, price_cash: num });
+      showToast(`อัปเดตราคาสำเร็จ ${res.updated} รายการ (${formatBaht(num)})`);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingTftBulk(false);
+    }
+  };
+
+  const handleClearTftStock = async (chibiId = '', chibiName = '') => {
+    const msg = chibiId
+      ? `ยืนยันล้างสต็อกที่ยังไม่ขายของ "${chibiName}" ทั้งหมด?`
+      : 'ยืนยันล้างสต็อก TFT ที่ยังไม่ขายทั้งหมดในระบบ? (ประวัติที่ขายไปแล้วจะยังคงอยู่)';
+    if (!window.confirm(msg)) return;
+    setClearingTftStock(true);
+    try {
+      const res = await api.clearTftStock(chibiId);
+      showToast(`ล้างสต็อกเรียบร้อย (ลบออก ${res.deleted} ไอดี)`);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setClearingTftStock(false);
+    }
+  };
+
+  const handleSaveTftGuide = async () => {
+    setSavingTftGuide(true);
+    try {
+      const updated = await api.saveAdminSettings({
+        tft_guide_text: settings.tft_guide_text || '',
+        tft_guide_youtube_url: settings.tft_guide_youtube_url || '',
+      });
+      setSettings(updated);
+      showToast('บันทึกข้อความตัวอย่าง / ลิงก์ YouTube เรียบร้อย');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingTftGuide(false);
+    }
+  };
+
   // ========================
   // SETTINGS HANDLERS
   // ========================
@@ -710,9 +1513,13 @@ export default function AdminPage() {
   // ========================
 
   const navItems = [
-    { id: 'listings', label: 'รายการ GS', icon: List },
+    { id: 'dashboard', label: 'แดชบอร์ดยอดขาย', icon: BarChart3 },
+    { id: 'listings', label: 'รายการไอดี', icon: List },
     { id: 'editor', label: form.id ? 'แก้ไขไอดี' : 'เพิ่มไอดี', icon: Plus },
-    { id: 'tft', label: 'TFT Sync', icon: Sparkles },
+    { id: 'tft', label: 'TFT สต็อก & ราคา', icon: Sparkles },
+    { id: 'roblox', label: 'ตั้งค่า Roblox', icon: Gamepad2 },
+    { id: 'posts', label: `กิจกรรม & บทความ (${postsList.length})`, icon: BookOpen },
+    { id: 'users', label: `สมาชิก (${usersList.length})`, icon: Users },
     { id: 'settings', label: 'ตั้งค่าร้าน', icon: Settings },
   ];
 
@@ -788,6 +1595,525 @@ export default function AdminPage() {
       </header>
 
       <main className="mx-auto max-w-6xl px-3 sm:px-6 py-5">
+        {/* ==================== TAB 0: SALES & PROFIT DASHBOARD ==================== */}
+        {tab === 'dashboard' && (
+          <div className="space-y-6 max-w-5xl mx-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
+                  <BarChart3 className="h-5 w-5 text-cyan-400" />
+                  แดชบอร์ดยอดขาย &amp; กำไร-ขาดทุน
+                </h2>
+                <p className="text-xs text-slate-400">
+                  สรุปจำนวนที่ขายได้ รายวัน / รายเดือน แยกหมวด TFT, Golden Spatula และ Roblox พร้อมคำนวณกำไรสุทธิ
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-400">
+                  <span>รายวัน:</span>
+                  <input
+                    type="date"
+                    value={dashDate}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      setDashDate(d);
+                      if (d && d.length >= 7) setDashMonth(d.slice(0, 7));
+                    }}
+                    className="bg-transparent text-xs font-bold text-white outline-none"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-400">
+                  <span>รายเดือน:</span>
+                  <input
+                    type="month"
+                    value={dashMonth}
+                    onChange={(e) => setDashMonth(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-white outline-none"
+                  />
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-400/25">
+                  {dashSyncingJson ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileJson className="h-3.5 w-3.5" />
+                  )}
+                  อัปโหลด gs-status.json
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleDashUploadStatusJson}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => loadDashboardStats(dashMonth, dashDate)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingDash ? 'animate-spin' : ''}`} />
+                  รีเฟรช
+                </button>
+              </div>
+            </div>
+
+            {loadingDash && !dashData ? (
+              <div className="flex justify-center py-14">
+                <Loader2 className="h-7 w-7 animate-spin text-cyan-400" />
+              </div>
+            ) : dashData && (
+              <>
+                {/* Top 3 Period Summary Cards: Today / Month / Total */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {[
+                    { key: 'today', label: `ยอดขายวันที่ ${dashData.today}` },
+                    { key: 'month', label: `ยอดขายเดือน ${dashData.month}` },
+                    { key: 'total', label: 'ยอดขายสะสมทั้งหมด' },
+                  ].map(({ key, label }) => {
+                    const s = dashData.summary?.[key] || { count: 0, revenue: 0, cost: 0, profit: 0 };
+                    const isProfit = s.profit >= 0;
+                    return (
+                      <div
+                        key={key}
+                        className="rounded-2xl border border-slate-800 bg-[#0e1526] p-4 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-400">{label}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold border ${
+                              isProfit
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                            }`}
+                          >
+                            {isProfit ? (
+                              <TrendingUp className="h-3 w-3" />
+                            ) : (
+                              <TrendingDown className="h-3 w-3" />
+                            )}
+                            {isProfit ? 'กำไร' : 'ขาดทุน'}
+                          </span>
+                        </div>
+                        <div className="font-display text-2xl font-extrabold text-white">
+                          {s.count.toLocaleString('th-TH')}{' '}
+                          <span className="text-sm font-bold text-slate-400">รายการ</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 border-t border-slate-800 pt-2.5 text-[11px]">
+                          <div>
+                            <div className="text-slate-500">ยอดขาย</div>
+                            <div className="font-bold text-cyan-300">
+                              ฿{s.revenue.toLocaleString('th-TH')}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500">ต้นทุน</div>
+                            <div className="font-bold text-slate-300">
+                              ฿{s.cost.toLocaleString('th-TH')}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-500">สุทธิ</div>
+                            <div
+                              className={`font-extrabold ${
+                                isProfit ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {isProfit ? '+' : '-'}฿{Math.abs(s.profit).toLocaleString('th-TH')}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Breakdown by Section: TFT / Golden Spatula / Roblox */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {[
+                    { key: 'tft', label: 'Teamfight Tactics (TFT)', accent: 'border-cyan-500/35' },
+                    { key: 'golden_spatula', label: 'Golden Spatula', accent: 'border-amber-400/35' },
+                    { key: 'roblox', label: 'Roblox (ไอดี / โรบัค / เกมพาส)', accent: 'border-emerald-500/35' },
+                  ].map(({ key, label, accent }) => {
+                    const sec = dashData.sections?.[key];
+                    if (!sec) return null;
+                    const monthProfit = sec.month.profit >= 0;
+                    return (
+                      <div
+                        key={key}
+                        className={`rounded-2xl border ${accent} bg-[#0e1526] p-4 space-y-3`}
+                      >
+                        <div className="font-display text-sm font-extrabold text-white">{label}</div>
+                        <div className="space-y-2 text-xs">
+                          <div className="flex items-center justify-between rounded-xl bg-[#080c14] px-3 py-2">
+                            <span className="text-slate-400">วันที่ {dashData.today}</span>
+                            <span className="font-bold text-white">
+                              {sec.today.count.toLocaleString('th-TH')} ชิ้น • ฿
+                              {sec.today.revenue.toLocaleString('th-TH')}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between rounded-xl bg-[#080c14] px-3 py-2">
+                            <span className="text-slate-400">เดือน {dashData.month}</span>
+                            <span className="font-bold text-cyan-300">
+                              {sec.month.count.toLocaleString('th-TH')} ชิ้น • ฿
+                              {sec.month.revenue.toLocaleString('th-TH')}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between rounded-xl bg-[#080c14] px-3 py-2">
+                            <span className="text-slate-400">กำไรสุทธิเดือนนี้</span>
+                            <span
+                              className={`font-extrabold ${
+                                monthProfit ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {monthProfit ? '+' : '-'}฿
+                              {Math.abs(sec.month.profit).toLocaleString('th-TH')}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* TFT Default Unit Cost + Manual Sales Log */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <form
+                    onSubmit={handleAddSaleRecord}
+                    className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-3.5"
+                  >
+                    <div>
+                      <h3 className="font-display text-base font-bold text-white">
+                        บันทึกยอดขาย / ต้นทุนเพิ่มเติม (เช่น เติมโรบัค, กดเกมพาส, ปรับต้นทุน)
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        ยอดซื้อ TFT อัตโนมัติ และไอดี GS/Roblox ที่เปลี่ยนสถานะเป็น &quot;ขายแล้ว&quot; จะถูกนับรวมให้อัตโนมัติอยู่แล้ว
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <select
+                        value={saleForm.section}
+                        onChange={(e) => setSaleForm({ ...saleForm, section: e.target.value })}
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                      >
+                        <option value="roblox">Roblox (โรบัค/เกมพาส/ไอดี)</option>
+                        <option value="golden_spatula">Golden Spatula</option>
+                        <option value="tft">TFT</option>
+                      </select>
+                      <input
+                        type="date"
+                        value={saleForm.sold_at}
+                        onChange={(e) => setSaleForm({ ...saleForm, sold_at: e.target.value })}
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        value={saleForm.title}
+                        onChange={(e) => setSaleForm({ ...saleForm, title: e.target.value })}
+                        placeholder="ชื่อรายการ เช่น เติม R+ 500฿"
+                        required
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="number"
+                        min="0"
+                        value={saleForm.revenue}
+                        onChange={(e) => setSaleForm({ ...saleForm, revenue: e.target.value })}
+                        placeholder="ยอดขาย (บาท)"
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        value={saleForm.cost}
+                        onChange={(e) => setSaleForm({ ...saleForm, cost: e.target.value })}
+                        placeholder="ต้นทุน (บาท)"
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingSale}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50"
+                      >
+                        {savingSale ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                        บันทึกยอดขาย
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-3">
+                    <h3 className="font-display text-base font-bold text-white">
+                      ต้นทุนเฉลี่ยต่อไอดี TFT
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      ใช้คำนวณกำไรสุทธิของออเดอร์ TFT อัตโนมัติ (กำไร = ราคาขาย − ต้นทุนต่อตัว)
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        value={tftUnitCostInput}
+                        onChange={(e) => setTftUnitCostInput(e.target.value)}
+                        placeholder="ต้นทุน (บาท) เช่น 30"
+                        className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveTftUnitCost}
+                        className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                      >
+                        บันทึกต้นทุน
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Overall Cash Flow (INCLUDING Unsold Inventory Cost + Expenses) */}
+                {dashData.cashflow && (() => {
+                  const cf = dashData.cashflow;
+                  const isPos = cf.net_cashflow >= 0;
+                  return (
+                    <div
+                      className={`rounded-2xl border p-5 space-y-4 ${
+                        isPos
+                          ? 'border-emerald-500/40 bg-emerald-500/10'
+                          : 'border-rose-500/40 bg-rose-500/10'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            กระแสเงินสดรวมทั้งหมด (รวมต้นทุนสต็อกที่ยังไม่ขาย + ค่าใช้จ่ายเว็บ)
+                          </div>
+                          <div className="text-[11px] text-slate-300 mt-0.5">
+                            ดูชัดๆ ว่าตอนนี้เงินสดเข้ากระเป๋าจริงติดลบหรือบวกอยู่เท่าไหร่ (หักค่าไอดีที่ซื้อมาสต็อกไว้ทั้งหมดแล้ว)
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[11px] text-slate-400">เงินสดสุทธิ (Net Cash Flow)</div>
+                          <div
+                            className={`font-display text-2xl sm:text-3xl font-extrabold ${
+                              isPos ? 'text-emerald-300' : 'text-rose-300'
+                            }`}
+                          >
+                            {isPos ? '+' : '-'}฿
+                            {Math.abs(Number(cf.net_cashflow || 0)).toLocaleString('th-TH')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                        <div className="rounded-xl bg-[#080c14]/80 border border-slate-800 p-3">
+                          <div className="text-[11px] text-slate-400">รายรับจากที่ขายแล้ว</div>
+                          <div className="mt-0.5 font-display text-sm font-extrabold text-cyan-300">
+                            +฿{Number(cf.total_revenue || 0).toLocaleString('th-TH')}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-[#080c14]/80 border border-slate-800 p-3">
+                          <div className="text-[11px] text-slate-400">ต้นทุนตัวที่ขายแล้ว</div>
+                          <div className="mt-0.5 font-display text-sm font-extrabold text-slate-200">
+                            -฿{Number(cf.sold_cost || 0).toLocaleString('th-TH')}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-[#080c14]/80 border border-amber-400/30 p-3">
+                          <div className="text-[11px] text-amber-300">
+                            ต้นทุนสต็อกยังไม่ขาย (GS {cf.unsold_gs_count} • TFT {cf.unsold_tft_count})
+                          </div>
+                          <div className="mt-0.5 font-display text-sm font-extrabold text-amber-300">
+                            -฿{Number(cf.unsold_total_cost || 0).toLocaleString('th-TH')}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-[#080c14]/80 border border-slate-800 p-3">
+                          <div className="text-[11px] text-slate-400">ค่าใช้จ่ายรายเดือนรวม</div>
+                          <div className="mt-0.5 font-display text-sm font-extrabold text-rose-300">
+                            -฿{Number(cf.expenses_total || 0).toLocaleString('th-TH')}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Net Profit After Monthly Expenses Banner */}
+                {(() => {
+                  const m = dashData.summary?.month || { profit: 0, expenses: 0, net_profit: 0 };
+                  const netP = m.net_profit ?? m.profit;
+                  const isPos = netP >= 0;
+                  return (
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 sm:p-5 ${
+                        isPos
+                          ? 'border-emerald-500/40 bg-emerald-500/10'
+                          : 'border-rose-500/40 bg-rose-500/10'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-xs font-bold text-slate-300">
+                          กำไรสุทธิจริงเดือน {dashData.month} (หลังหักค่าใช้จ่ายรายเดือน เช่น ค่าโฮสต์/โดเมน/API)
+                        </div>
+                        <div className="mt-1 text-xs text-slate-400">
+                          กำไรจากยอดขาย ฿{Number(m.profit || 0).toLocaleString('th-TH')} − ค่าใช้จ่ายรายเดือน ฿
+                          {Number(m.expenses || 0).toLocaleString('th-TH')}
+                        </div>
+                      </div>
+                      <div
+                        className={`font-display text-2xl sm:text-3xl font-extrabold ${
+                          isPos ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {isPos ? '+' : '-'}฿{Math.abs(Number(netP || 0)).toLocaleString('th-TH')}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Monthly Fixed Expenses Manager (Hosting / Domain / API / etc.) */}
+                <div className="rounded-2xl border border-rose-500/25 bg-[#0e1526] p-5 space-y-4">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      ค่าใช้จ่ายรายเดือน (ค่าโฮสต์ Railway / โดเมน / API / อื่นๆ)
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      เพิ่มรายจ่ายประจำเดือนหรือรายจ่ายเฉพาะเดือน เพื่อหักออกจากกำไรสุทธิอัตโนมัติ
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={handleAddMonthlyExpense}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
+                  >
+                    <input
+                      value={expenseForm.title}
+                      onChange={(e) => setExpenseForm({ ...expenseForm, title: e.target.value })}
+                      placeholder="เช่น ค่าโฮสต์ Railway, ค่า API เช็กสลิป"
+                      required
+                      className="sm:col-span-4 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      value={expenseForm.amount}
+                      onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+                      placeholder="จำนวนเงิน (บาท)"
+                      required
+                      className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    />
+                    <select
+                      value={expenseForm.recurring ? 'recurring' : 'once'}
+                      onChange={(e) =>
+                        setExpenseForm({ ...expenseForm, recurring: e.target.value === 'recurring' })
+                      }
+                      className="sm:col-span-3 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200"
+                    >
+                      <option value="recurring">จ่ายประจำทุกเดือน</option>
+                      <option value="once">เฉพาะเดือน {dashMonth}</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={savingExpense}
+                      className="sm:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-500 px-4 py-2 text-xs font-bold text-white hover:bg-rose-400 disabled:opacity-50"
+                    >
+                      {savingExpense ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      เพิ่มค่าใช้จ่าย
+                    </button>
+                  </form>
+
+                  {(dashData.monthly_expenses || []).length > 0 && (
+                    <div className="space-y-2">
+                      {dashData.monthly_expenses.map((ex) => (
+                        <div
+                          key={ex.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#080c14] px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                                ex.month
+                                  ? 'border-slate-700 bg-slate-800 text-slate-300'
+                                  : 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                              }`}
+                            >
+                              {ex.month ? `เดือน ${ex.month}` : 'ทุกเดือน'}
+                            </span>
+                            <span className="font-bold text-white truncate">{ex.title}</span>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="font-display font-extrabold text-rose-400">
+                              -฿{Number(ex.amount || 0).toLocaleString('th-TH')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMonthlyExpense(ex.id)}
+                              className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15"
+                              title="ลบค่าใช้จ่ายนี้"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Recent Manual Sales List */}
+                {(dashData.manual_sales || []).length > 0 && (
+                  <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-3">
+                    <h3 className="font-display text-sm font-bold text-white">
+                      รายการขายที่บันทึกเพิ่มเติมล่าสุด ({dashData.manual_sales.length})
+                    </h3>
+                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                      {dashData.manual_sales.map((s) => {
+                        const prof = (Number(s.revenue) || 0) - (Number(s.cost) || 0);
+                        return (
+                          <div
+                            key={s.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#080c14] px-3.5 py-2.5 text-xs"
+                          >
+                            <div>
+                              <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-cyan-300 mr-2 uppercase">
+                                {s.section}
+                              </span>
+                              <strong className="text-white">{s.title}</strong>
+                              <span className="ml-2 text-[11px] text-slate-500">
+                                {String(s.sold_at || '').slice(0, 10)}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="text-slate-300">
+                                ขาย ฿{Number(s.revenue || 0).toLocaleString('th-TH')} / ทุน ฿
+                                {Number(s.cost || 0).toLocaleString('th-TH')}
+                              </span>
+                              <span
+                                className={`font-extrabold ${
+                                  prof >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                }`}
+                              >
+                                {prof >= 0 ? '+' : '-'}฿{Math.abs(prof).toLocaleString('th-TH')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSaleRecord(s.id)}
+                                className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15"
+                                title="ลบรายการนี้"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         {/* ==================== TAB 1: LISTINGS ==================== */}
         {tab === 'listings' && (() => {
           const extractNum = (code) => {
@@ -847,6 +2173,21 @@ export default function AdminPage() {
                     <option value="status">สถานะ (ว่าง → กำลังผ่อน → ขายแล้ว)</option>
                   </select>
                 </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25">
+                  {syncingStatusJson ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" />
+                  )}
+                  ซิงค์สถานะ (gs-status.json)
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleStatusJsonUpload}
+                    className="hidden"
+                  />
+                </label>
 
                 <button
                   type="button"
@@ -983,10 +2324,20 @@ export default function AdminPage() {
         {/* ==================== TAB 2: ADD / EDIT GS LISTING ==================== */}
         {tab === 'editor' && (
           <form onSubmit={handleSaveListing} className="space-y-5 max-w-3xl mx-auto">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-bold text-white">
-                {form.id ? `แก้ไขไอดี ${form.code}` : 'เพิ่มไอดี Golden Spatula ใหม่'}
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="font-display text-lg font-bold text-white">
+                  {form.id ? `แก้ไขไอดี ${form.code}` : 'เพิ่มไอดีเกมใหม่'}
+                </h2>
+                <select
+                  value={form.game || 'golden_spatula'}
+                  onChange={(e) => setForm({ ...form, game: e.target.value })}
+                  className="rounded-xl border border-cyan-500/40 bg-slate-900 px-3 py-1.5 text-xs font-bold text-cyan-300 outline-none focus:border-cyan-400"
+                >
+                  <option value="golden_spatula">Golden Spatula</option>
+                  <option value="roblox">Roblox (ไอดีเกมแมพต่างๆ)</option>
+                </select>
+              </div>
               {form.id && (
                 <button
                   type="button"
@@ -997,6 +2348,11 @@ export default function AdminPage() {
                 </button>
               )}
             </div>
+            {form.game === 'roblox' && (
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+                สำหรับไอดี <strong>Roblox</strong>: ใส่รหัส (เช่น RB0001), ราคาสด, ชื่อรายการ และระบุ <strong>ชื่อแมพ</strong> (เช่น Blox Fruits, Anime Vanguards) ในช่อง <strong>แรงค์ / แมพ</strong> ด้านล่างเพื่อให้ลูกค้ากรองเลือกแมพได้ครับ
+              </div>
+            )}
 
             {/* Step A: Upload Poster & Screenshots */}
             <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-4 sm:p-5 space-y-3">
@@ -1384,103 +2740,1811 @@ export default function AdminPage() {
           </form>
         )}
 
-        {/* ==================== TAB 3: TFT MYTHIC CHIBI SYNC ==================== */}
-        {tab === 'tft' && (
-          <div className="space-y-5 max-w-3xl mx-auto">
-            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-white">
-                    1. ดึงรายชื่อ & รูปจิบิ Mythic อัตโนมัติจาก Riot
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    ดึงเฉพาะระดับ Mythic (ไม่รวม Prestige) พร้อมรูป Avatar อัปเดตล่าสุดจาก CommunityDragon
-                  </p>
-                </div>
+        {/* ==================== TAB 3: TFT AUTO-STOCK, PRICE & GUIDE ==================== */}
+        {tab === 'tft' && (() => {
+          const q = tftSearch.trim().toLowerCase();
+          const filteredTft = tftChibisAdmin.filter((c) => {
+            if (tftStockFilter === 'in_stock' && !c.in_stock) return false;
+            if (!q) return true;
+            return c.name.toLowerCase().includes(q) || (c.note || '').toLowerCase().includes(q);
+          });
+          const guidePreviewEmbed = getYoutubeEmbedUrl(settings.tft_guide_youtube_url || '');
+
+          return (
+          <div className="space-y-5 max-w-5xl mx-auto">
+            {/* Summary Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0e1526] p-4">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="rounded-xl bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-300 border border-cyan-500/30">
-                  ในระบบ: {tftStats.total} ตัว • มีของ {tftStats.in_stock} ตัว
+                  จิบิทั้งหมด: {tftStats.total} ตัว
+                </span>
+                <span className="rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-300 border border-emerald-500/30">
+                  มีของ: {tftStats.in_stock} ตัว ({tftStats.total_available_items || 0} ไอดีพร้อมส่ง)
+                </span>
+                <span className="rounded-xl bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-300 border border-amber-400/30">
+                  ขายแล้ว: {tftStats.total_sold_items || 0} ไอดี
                 </span>
               </div>
 
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={syncingRiot}
                   onClick={handleSyncRiot}
-                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow hover:brightness-110 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-60"
                 >
-                  <RefreshCw className={`h-4 w-4 ${syncingRiot ? 'animate-spin' : ''}`} />
-                  ซิงค์ข้อมูลจิบิจาก Riot ทันที
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingRiot ? 'animate-spin' : ''}`} />
+                  ซิงค์รูปจาก Riot
                 </button>
-
                 <button
                   type="button"
-                  disabled={tftStats.total === 0}
-                  onClick={handleDownloadTemplate}
-                  className="inline-flex items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-400/20 disabled:opacity-40"
+                  disabled={clearingTftStock || (tftStats.total_available_items || 0) === 0}
+                  onClick={() => handleClearTftStock()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/25 disabled:opacity-40"
                 >
-                  <Download className="h-4 w-4" />
-                  ดาวน์โหลดเทมเพลต CSV สำหรับ Google Sheet
+                  <Trash2 className="h-3.5 w-3.5" />
+                  ล้างสต็อก TFT ทั้งหมด
                 </button>
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-4">
-              <div>
-                <h2 className="font-display text-lg font-bold text-white">
-                  2. เชื่อมต่อ Google Sheet เพื่อเช็กสต็อกอัตโนมัติ
-                </h2>
-                <ol className="mt-2 list-decimal list-inside space-y-1 text-xs text-slate-400">
-                  <li>ดาวน์โหลดไฟล์เทมเพลต CSV ด้านบน แล้ว Import เข้า Google Sheets</li>
-                  <li>ติ๊กหรือพิมพ์ <code className="text-emerald-300">TRUE</code> (หรือ <code className="text-emerald-300">มีของ</code>) ในคอลัมน์ <strong>In Stock</strong> และใส่ราคา / หมายเหตุ</li>
-                  <li>ไปที่เมนู <strong>ไฟล์ → แชร์ → เผยแพร่ไปยังเว็บ → เลือกรูปแบบ CSV (.csv)</strong> แล้วคัดลอกลิงก์มาวางด้านล่าง</li>
-                </ol>
+            {/* 1. Auto-Stock JSON Importer */}
+            <div className="rounded-2xl border border-cyan-500/30 bg-[#0e1526] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    1. เติมสต็อกอัตโนมัติ (วาง JSON — ส่งรหัส id:password:reward ทันทีเมื่อลูกค้าซื้อ)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    รองรับ JSON ที่มี <code className="text-cyan-300">line</code>, <code className="text-cyan-300">id</code>, <code className="text-cyan-300">password</code>, <code className="text-cyan-300">reward</code> จับคู่ชื่อ OCR อัตโนมัติและกันซ้ำให้อัตโนมัติ (ไม่เปิดเผยรหัสหน้าเว็บ ส่งให้ผู้ซื้อเท่านั้น)
+                  </p>
+                </div>
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-cyan-500/20 border border-cyan-500/40 px-3.5 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/30">
+                  <FileJson className="h-4 w-4" />
+                  เลือกไฟล์ .json
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleTftJsonFileUpload}
+                    className="hidden"
+                  />
+                </label>
               </div>
 
-              <div className="space-y-2.5">
-                <label className="block text-xs font-medium text-slate-300">
-                  ลิงก์ Google Sheet (Published CSV URL)
-                </label>
+              <textarea
+                rows={6}
+                value={tftJsonText}
+                onChange={(e) => setTftJsonText(e.target.value)}
+                placeholder={'วาง JSON Array ที่นี่ เช่น:\n[\n  {\n    "line": "rexizkaitfta0z69z:4Ym9QmYAezLy@r:Chibi Blood Moon Aatrox",\n    "id": "rexizkaitfta0z69z",\n    "password": "4Ym9QmYAezLy@r",\n    "reward": "Chibi Blood Moon Aatrox"\n  }\n]'}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 font-mono text-xs text-cyan-100 placeholder-slate-500 outline-none focus:border-cyan-400"
+              />
+
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  value={tftJsonMode}
+                  onChange={(e) => setTftJsonMode(e.target.value)}
+                  className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200"
+                >
+                  <option value="add">บวกเพิ่มเข้าสต็อกเดิม (กันซ้ำอัตโนมัติ)</option>
+                  <option value="replace">ล้างสต็อกค้างเดิมแล้วแทนที่ด้วยไฟล์นี้</option>
+                </select>
+
                 <input
-                  type="url"
-                  value={sheetUrl}
-                  onChange={(e) => setSheetUrl(e.target.value)}
-                  placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?output=csv"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white outline-none focus:border-cyan-400"
+                  type="number"
+                  min="100"
+                  value={tftJsonDefaultPrice}
+                  onChange={(e) => setTftJsonDefaultPrice(e.target.value)}
+                  placeholder="ราคาเริ่มต้น (ขั้นต่ำ ฿100)"
+                  className="w-52 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
                 />
+
                 <button
                   type="button"
-                  disabled={syncingSheet || !sheetUrl.trim()}
-                  onClick={handleSyncSheet}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                  disabled={importingTftJson || !tftJsonText.trim()}
+                  onClick={handleImportTftJson}
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2 text-xs font-bold text-white shadow hover:brightness-110 disabled:opacity-50"
                 >
-                  <RefreshCw className={`h-4 w-4 ${syncingSheet ? 'animate-spin' : ''}`} />
-                  บันทึกและซิงค์สต็อกจากชีตทันที
+                  {importingTftJson ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
+                  นำเข้าสต็อกอัตโนมัติ
                 </button>
               </div>
 
-              {sheetSyncReport && (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-200 space-y-1">
-                  <div>
-                    ซิงค์สำเร็จ: จับคู่ได้ <strong>{sheetSyncReport.matched}</strong> /{' '}
-                    {sheetSyncReport.total_rows} แถว • มีของ{' '}
-                    <strong>{sheetSyncReport.in_stock}</strong> ตัว
+              {tftJsonReport && (
+                <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3.5 text-xs space-y-2">
+                  <div className="font-bold text-cyan-200">
+                    เพิ่มเข้าสต็อกใหม่ {tftJsonReport.added_entries} ไอดี
+                    {tftJsonReport.duplicate_skipped > 0
+                      ? ` • ข้ามซ้ำ ${tftJsonReport.duplicate_skipped} ไอดี`
+                      : ''}
+                    {tftJsonReport.invalid_line_count > 0
+                      ? ` • ไม่มี id/password ${tftJsonReport.invalid_line_count} รายการ`
+                      : ''}{' '}
+                    (รวมมีของ {tftJsonReport.unique_chibis_in_stock} ตัว)
                   </div>
-                  {sheetSyncReport.unmatched?.length > 0 && (
+                  <div className="space-y-1 text-slate-200">
+                    {(tftJsonReport.matched_details || []).map((m, idx) => (
+                      <div key={idx} className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-slate-400">{m.raw}</span>
+                        <span className="text-cyan-400">→</span>
+                        <strong className="text-emerald-300">{m.matched_name}</strong>
+                        <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-amber-300">
+                          ×{m.count} ({m.score}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {tftJsonReport.unmatched?.length > 0 && (
                     <div className="text-amber-300">
-                      ชื่อที่ไม่ตรงในระบบ ({sheetSyncReport.unmatched.length}):{' '}
-                      {sheetSyncReport.unmatched.join(', ')}
+                      จับคู่ไม่ได้ ({tftJsonReport.unmatched.length}): {tftJsonReport.unmatched.join(', ')}
                     </div>
                   )}
                 </div>
               )}
             </div>
+
+            {/* 2. Price & Stock Manager (Sorted by In-Stock First) */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                    <DollarSign className="h-5 w-5 text-amber-300" />
+                    2. จัดการราคาจิบิทั้งหมด (เรียงจากที่มีของก่อน)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    ตั้งราคาแยกแต่ละตัว หรือตั้งราคาพร้อมกันทั้งหมดได้ทันที (รายการที่ตั้งราคา + มีสต็อก จะเปิดปุ่ม &quot;ซื้อทันที&quot; หน้าร้านอัตโนมัติ)
+                  </p>
+                </div>
+              </div>
+
+              {/* Bulk Set Price + Filter Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080c14] p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min="100"
+                    value={tftBulkPrice}
+                    onChange={(e) => setTftBulkPrice(e.target.value)}
+                    placeholder="ใส่ราคา (ขั้นต่ำ ฿100)"
+                    className="w-44 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingTftBulk || !tftBulkPrice}
+                    onClick={() => handleBulkSetTftPrice('in_stock')}
+                    className="rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    ตั้งราคาตัวที่มีของทั้งหมด
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingTftBulk || !tftBulkPrice}
+                    onClick={() => handleBulkSetTftPrice('all')}
+                    className="rounded-xl border border-amber-400/40 bg-amber-400/15 px-3.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-400/25 disabled:opacity-50"
+                  >
+                    ตั้งราคาทุกตัว ({tftChibisAdmin.length})
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={tftSearch}
+                      onChange={(e) => setTftSearch(e.target.value)}
+                      placeholder="ค้นหาชื่อจิบิ..."
+                      className="w-44 rounded-xl border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-3 text-xs text-white outline-none focus:border-cyan-400"
+                    />
+                  </div>
+                  <select
+                    value={tftStockFilter}
+                    onChange={(e) => setTftStockFilter(e.target.value)}
+                    className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200"
+                  >
+                    <option value="all">ทั้งหมด ({tftChibisAdmin.length})</option>
+                    <option value="in_stock">เฉพาะที่มีของ ({tftStats.in_stock})</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Chibis Table/List */}
+              <div className="max-h-[480px] overflow-y-auto space-y-2 pr-1">
+                {filteredTft.map((c) => {
+                  const hasStock = Boolean(c.in_stock) && Number(c.stock_count || 0) > 0;
+                  return (
+                    <div
+                      key={c.id}
+                      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border p-2.5 transition ${
+                        hasStock
+                          ? 'border-emerald-500/35 bg-[#0a1322]'
+                          : 'border-slate-800/80 bg-[#090d17] opacity-80'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={c.avatar_url}
+                          alt={c.name}
+                          loading="lazy"
+                          className={`h-11 w-11 shrink-0 rounded-xl object-cover border border-slate-700 ${
+                            !hasStock ? 'grayscale opacity-70' : ''
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate font-display text-xs sm:text-sm font-bold text-white">
+                            {c.name}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            {hasStock ? (
+                              <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/40">
+                                มีของ {c.stock_count} ไอดี
+                              </span>
+                            ) : (
+                              <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                                หมดสต็อก
+                              </span>
+                            )}
+                            {c.sold_count > 0 && (
+                              <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                                ขายแล้ว {c.sold_count}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="relative">
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-500">
+                            ฿
+                          </span>
+                          <input
+                            type="number"
+                            min="100"
+                            value={tftPriceMap[c.id] ?? ''}
+                            onChange={(e) =>
+                              setTftPriceMap((p) => ({ ...p, [c.id]: e.target.value }))
+                            }
+                            placeholder="ขั้นต่ำ 100"
+                            className="w-28 rounded-xl border border-slate-700 bg-slate-900 py-1.5 pl-6 pr-2 text-xs font-bold text-cyan-200 outline-none focus:border-cyan-400"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingTftPriceId === c.id}
+                          onClick={() => handleSaveSingleTftPrice(c.id)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                        >
+                          {savingTftPriceId === c.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Save className="h-3.5 w-3.5" />
+                          )}
+                          บันทึก
+                        </button>
+                        {hasStock && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearTftStock(c.id, c.name)}
+                            title="ล้างสต็อกตัวนี้"
+                            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                {filteredTft.length === 0 && (
+                  <div className="py-10 text-center text-xs text-slate-500">
+                    ไม่พบรายการจิบิที่ตรงกับเงื่อนไข
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 3. TFT Guide / Example Modal Editor */}
+            <div className="rounded-2xl border border-amber-400/30 bg-[#0e1526] p-5 space-y-4">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                  <BookOpen className="h-5 w-5 text-amber-300" />
+                  3. ตั้งค่าปุ่ม &quot;ตัวอย่าง / วิธีใช้งาน&quot; (ข้อความ + ลิงก์ YouTube)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  แสดงเมื่อลูกค้ากดปุ่ม &quot;ตัวอย่าง / วิธีใช้งาน&quot; ในหน้า TFT และหลังสั่งซื้อสำเร็จ
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                  <Youtube className="h-4 w-4 text-rose-400" />
+                  ลิงก์วิดีโอ YouTube (ถ้ามี — จะฝังคลิปให้ดูในหน้าต่างได้เลย)
+                </label>
+                <input
+                  type="url"
+                  value={settings.tft_guide_youtube_url || ''}
+                  onChange={(e) =>
+                    setSettings({ ...settings, tft_guide_youtube_url: e.target.value })
+                  }
+                  placeholder="https://www.youtube.com/watch?v=... หรือ https://youtu.be/..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs text-white outline-none focus:border-amber-400"
+                />
+              </div>
+
+              {guidePreviewEmbed && (
+                <div className="max-w-md aspect-video overflow-hidden rounded-xl border border-slate-700 bg-black">
+                  <iframe
+                    src={guidePreviewEmbed}
+                    title="YouTube preview"
+                    className="h-full w-full"
+                    allowFullScreen
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  ข้อความขั้นตอนวิธีใช้งาน (Step-by-step)
+                </label>
+                <textarea
+                  rows={5}
+                  value={settings.tft_guide_text || ''}
+                  onChange={(e) => setSettings({ ...settings, tft_guide_text: e.target.value })}
+                  placeholder="1. กดสั่งซื้อจิบิที่ต้องการ..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-slate-100 outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={savingTftGuide}
+                onClick={handleSaveTftGuide}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+              >
+                {savingTftGuide ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                บันทึกข้อความตัวอย่าง &amp; ลิงก์ YouTube
+              </button>
+            </div>
           </div>
+          );
+        })()}
+
+        {/* ==================== TAB: ROBLOX CONFIG ==================== */}
+        {tab === 'roblox' && (
+          <form onSubmit={handleSaveRobloxCfg} className="space-y-5 max-w-4xl mx-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white">
+                  ตั้งค่าเรท &amp; บริการ Roblox (เติมโรบัค / กดเกมพาส)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  สำหรับลงขายไอดี Roblox แมพต่างๆ ให้ไปที่แท็บ &quot;เพิ่มไอดี&quot; แล้วเลือกเกมเป็น Roblox ครับ
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingRobloxCfg}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow hover:brightness-110 disabled:opacity-50"
+              >
+                {savingRobloxCfg ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                บันทึกการตั้งค่า Roblox
+              </button>
+            </div>
+
+            {/* 1. Multiple Group Method */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-amber-300">
+                  1. เติมโรบัคแบบกลุ่ม (Group) — รองรับหลายกลุ่ม
+                </h3>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRobloxCfg((prev) => ({
+                      ...prev,
+                      groups: [
+                        ...(prev.groups || []),
+                        { name: `REXIZSHOP Group ${(prev.groups?.length || 0) + 1}`, url: '' },
+                      ],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-400/25"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  เพิ่มกลุ่ม Roblox
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {(robloxCfg.groups || []).map((grp, idx) => (
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      value={grp.name || ''}
+                      onChange={(e) => {
+                        const next = [...(robloxCfg.groups || [])];
+                        next[idx] = { ...next[idx], name: e.target.value };
+                        setRobloxCfg({ ...robloxCfg, groups: next });
+                      }}
+                      placeholder={`ชื่อกลุ่มที่ ${idx + 1}`}
+                      className="sm:col-span-4 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    />
+                    <input
+                      value={grp.url || ''}
+                      onChange={(e) => {
+                        const next = [...(robloxCfg.groups || [])];
+                        next[idx] = { ...next[idx], url: e.target.value };
+                        setRobloxCfg({ ...robloxCfg, groups: next });
+                      }}
+                      placeholder="https://www.roblox.com/groups/..."
+                      className="sm:col-span-7 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = (robloxCfg.groups || []).filter((_, i) => i !== idx);
+                        setRobloxCfg({ ...robloxCfg, groups: next });
+                      }}
+                      className="sm:col-span-1 flex items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 py-2 text-rose-300 hover:bg-rose-500/20"
+                      title="ลบกลุ่มนี้"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">เรทแบบกลุ่ม (R$ ต่อ 1 บาท)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    value={robloxCfg.group_rate ?? 5}
+                    onChange={(e) => setRobloxCfg({ ...robloxCfg, group_rate: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs text-slate-400">หมายเหตุแบบกลุ่ม</label>
+                  <input
+                    value={robloxCfg.group_note || ''}
+                    onChange={(e) => setRobloxCfg({ ...robloxCfg, group_note: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 2. R+ Method */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-3">
+              <h3 className="font-display text-sm font-bold text-cyan-300">
+                2. เติมโรบัคแบบส่งพลัส (R+)
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">เรท R+ (R$ ต่อ 1 บาท)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    value={robloxCfg.rplus_rate ?? 4.5}
+                    onChange={(e) => setRobloxCfg({ ...robloxCfg, rplus_rate: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">
+                    แพ็กเกจแนะนำ (คั่นด้วยลูกน้ำ เช่น 10, 20, 50, 100, 200)
+                  </label>
+                  <input
+                    value={robloxPackagesText}
+                    onChange={(e) => setRobloxPackagesText(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">หมายเหตุ R+ (16+ / Limit Receiver)</label>
+                <input
+                  value={robloxCfg.rplus_note || ''}
+                  onChange={(e) => setRobloxCfg({ ...robloxCfg, rplus_note: e.target.value })}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">ข้อความวิธีเช็กอายุ 16+ และ Limit Receiver</label>
+                <textarea
+                  rows={4}
+                  value={robloxCfg.rplus_check_guide || ''}
+                  onChange={(e) => setRobloxCfg({ ...robloxCfg, rplus_check_guide: e.target.value })}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            {/* 3. Gift Gamepass */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-3">
+              <h3 className="font-display text-sm font-bold text-white">
+                3. กดเกมพาส (Gift Gamepass) — สูตร ราคา Robux ÷ เรท
+              </h3>
+              <div className="max-w-xs">
+                <label className="mb-1 block text-xs text-slate-400">เรทกดเกมพาส (ตัวหาร เช่น 5)</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={robloxCfg.gamepass_rate ?? 5}
+                  onChange={(e) => setRobloxCfg({ ...robloxCfg, gamepass_rate: e.target.value })}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  รายการแมพ &amp; เกมพาส (JSON Array — ใส่ฟิลด์ &quot;image&quot; ให้ทั้งแมพและเกมพาสแต่ละชิ้นได้)
+                </label>
+                <textarea
+                  rows={10}
+                  value={robloxMapsJsonText}
+                  onChange={(e) => setRobloxMapsJsonText(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-emerald-200"
+                />
+              </div>
+            </div>
+          </form>
         )}
 
-        {/* ==================== TAB 4: SHOP SETTINGS ==================== */}
+        {/* ==================== TAB: POSTS (EVENTS & ARTICLES) ==================== */}
+        {tab === 'posts' && (() => {
+          const displayedPosts = postsList.filter(
+            (p) => postFilter === 'all' || p.type === postFilter
+          );
+          return (
+            <div className="space-y-6 max-w-5xl mx-auto">
+              {/* AI JSON Article / Event Importer */}
+              <div className="rounded-2xl border border-amber-400/35 bg-[#0e1526] p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-amber-300 flex items-center gap-2">
+                      <FileJson className="h-4 w-4" />
+                      นำเข้าบทความ / กิจกรรมจาก JSON (ให้ AI เขียนให้พร้อมรูปและวิดีโอ)
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      กดคัดลอก Prompt + รูปแบบ JSON ไปส่งให้ ChatGPT / Claude / Gemini เขียนบทความ แล้วนำ JSON ที่ได้มาวางที่นี่ได้เลย
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyAiPostPrompt}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-400/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400/25"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    คัดลอก Prompt + Format JSON ให้ AI
+                  </button>
+                </div>
+                <textarea
+                  rows={4}
+                  value={aiPostJsonText}
+                  onChange={(e) => setAiPostJsonText(e.target.value)}
+                  placeholder='วาง JSON ที่ได้จาก AI ที่นี่ เช่น {"type":"article","title":"...","content":"## หัวข้อ\n**ตัวหนา** [yellow]สีเหลือง[/yellow]\n[img]https://...[/img]\n[video]https://youtube.com/...[/video]","images":[...]}'
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3 py-2 font-mono text-xs text-amber-100 placeholder-slate-500 outline-none focus:border-amber-400"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!aiPostJsonText.trim()}
+                    onClick={handleImportAiPostJson}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-40"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    นำเข้า JSON ลงฟอร์ม &amp; ดูตัวอย่าง
+                  </button>
+                </div>
+              </div>
+
+              {/* Create / Edit Post Form */}
+              <form
+                onSubmit={handleSavePost}
+                className="rounded-2xl border border-cyan-500/30 bg-[#0e1526] p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-white">
+                      {postForm.id ? `แก้ไขโพสต์ #${postForm.id}` : 'เพิ่มกิจกรรม / บทความใหม่'}
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      โพสต์ที่เปิดเผยแพร่จะแสดงทันทีที่หน้า /events (กิจกรรม) หรือ /articles (บทความ)
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowPostPreview((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        showPostPreview
+                          ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {showPostPreview ? 'ซ่อนตัวอย่าง' : 'ดูตัวอย่างหน้าบทความ'}
+                    </button>
+                    {postForm.id && (
+                      <button
+                        type="button"
+                        onClick={() => setPostForm(EMPTY_POST)}
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+                      >
+                        ยกเลิกการแก้ไข (สร้างใหม่)
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      ประเภทโพสต์
+                    </label>
+                    <select
+                      value={postForm.type}
+                      onChange={(e) => setPostForm({ ...postForm, type: e.target.value })}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                    >
+                      <option value="event">กิจกรรม (Events)</option>
+                      <option value="article">บทความ (Articles)</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-slate-300">
+                      หัวข้อ *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={postForm.title}
+                      onChange={(e) => setPostForm({ ...postForm, title: e.target.value })}
+                      placeholder="เช่น กิจกรรมแจกพอยต์ฟรี / วิธีเปลี่ยนรหัสผ่าน Riot อย่างปลอดภัย"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-300">
+                    คำอธิบายสั้นๆ (แสดงบนการ์ดหน้าร้าน)
+                  </label>
+                  <input
+                    type="text"
+                    value={postForm.summary}
+                    onChange={(e) => setPostForm({ ...postForm, summary: e.target.value })}
+                    placeholder="สรุปสั้นๆ 1-2 บรรทัด..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                </div>
+
+                {/* Optional Event Details Sidebar Fields */}
+                {postForm.type === 'event' && (
+                  <div className="rounded-xl border border-amber-400/30 bg-[#080c14] p-3.5 space-y-3">
+                    <div className="text-xs font-bold text-amber-300">
+                      รายละเอียดกิจกรรม (แสดงในกล่องด้านขวาของหน้ากิจกรรม)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        value={postForm.meta?.reward || ''}
+                        onChange={(e) =>
+                          setPostForm({
+                            ...postForm,
+                            meta: { ...(postForm.meta || {}), reward: e.target.value },
+                          })
+                        }
+                        placeholder="รางวัล เช่น พอยต์ 500 / ไอดีฟรี"
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        value={postForm.meta?.duration || ''}
+                        onChange={(e) =>
+                          setPostForm({
+                            ...postForm,
+                            meta: { ...(postForm.meta || {}), duration: e.target.value },
+                          })
+                        }
+                        placeholder="ระยะเวลากิจกรรม เช่น 15 - 30 ธ.ค."
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        value={postForm.meta?.schedule || ''}
+                        onChange={(e) =>
+                          setPostForm({
+                            ...postForm,
+                            meta: { ...(postForm.meta || {}), schedule: e.target.value },
+                          })
+                        }
+                        placeholder="ช่วงเวลา / หมายเหตุ"
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        value={postForm.meta?.join_label || ''}
+                        onChange={(e) =>
+                          setPostForm({
+                            ...postForm,
+                            meta: { ...(postForm.meta || {}), join_label: e.target.value },
+                          })
+                        }
+                        placeholder="ข้อความปุ่มเข้าร่วม เช่น ร่วมสนุกผ่าน Facebook Page"
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        value={postForm.meta?.join_url || ''}
+                        onChange={(e) =>
+                          setPostForm({
+                            ...postForm,
+                            meta: { ...(postForm.meta || {}), join_url: e.target.value },
+                          })
+                        }
+                        placeholder="ลิงก์ปุ่มเข้าร่วม (เว้นว่าง = เปิดหน้าต่างติดต่อร้าน)"
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    เนื้อหาเต็ม (รองรับตัวหนา, เปลี่ยนสี, แทรกรูป URL, ลิงก์, วิดีโอ YouTube/MP4)
+                  </label>
+                  {/* Rich Formatting Toolbar */}
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-800 bg-[#080c14] p-2">
+                    <button
+                      type="button"
+                      onClick={() => insertPostMarkup('**', '**', 'ข้อความตัวหนา')}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-extrabold text-white hover:border-cyan-400"
+                      title="ตัวหนา"
+                    >
+                      B ตัวหนา
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertPostMarkup('\n## ', '\n', 'หัวข้อย่อย')}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-bold text-slate-200 hover:border-cyan-400"
+                      title="หัวข้อย่อย"
+                    >
+                      H หัวข้อ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertPostMarkup('[yellow]', '[/yellow]', 'ข้อความสีเหลืองทอง')}
+                      className="rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-xs font-bold text-amber-300 hover:bg-amber-400/25"
+                    >
+                      สีเหลือง
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertPostMarkup('[cyan]', '[/cyan]', 'ข้อความสีฟ้า')}
+                      className="rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1 text-xs font-bold text-cyan-300 hover:bg-cyan-500/25"
+                    >
+                      สีฟ้า
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertPostMarkup('[green]', '[/green]', 'ข้อความสีเขียว')}
+                      className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      สีเขียว
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertPostMarkup('[red]', '[/red]', 'ข้อความสีแดง')}
+                      className="rounded-lg border border-rose-400/50 bg-rose-500/15 px-2.5 py-1 text-xs font-bold text-rose-300 hover:bg-rose-500/25"
+                    >
+                      สีแดง
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = window.prompt('วางลิงก์รูปภาพ (Image URL เช่น https://... หรือ /uploads/...)');
+                        if (url && url.trim()) insertPostMarkup(`\n[img]${url.trim()}[/img]\n`, '', '');
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-cyan-300 hover:border-cyan-400"
+                    >
+                      + แทรกรูป URL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = window.prompt('วางลิงก์ปลายทาง (URL เช่น https://...)');
+                        if (!url || !url.trim()) return;
+                        const label = window.prompt('ข้อความที่จะแสดงบนลิงก์', 'คลิกดูเพิ่มเติม') || url.trim();
+                        insertPostMarkup(`[link=${url.trim()}]${label}[/link]`, '', '');
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-sky-300 hover:border-sky-400"
+                    >
+                      + แทรกลิงก์
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = window.prompt('วางลิงก์วิดีโอ (YouTube URL หรือ .mp4 URL)');
+                        if (url && url.trim()) insertPostMarkup(`\n[video]${url.trim()}[/video]\n`, '', '');
+                      }}
+                      className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-300 hover:bg-rose-500/25"
+                    >
+                      + แทรกวิดีโอ
+                    </button>
+                  </div>
+                  <textarea
+                    ref={postContentRef}
+                    rows={7}
+                    value={postForm.content}
+                    onChange={(e) => setPostForm({ ...postForm, content: e.target.value })}
+                    placeholder="พิมพ์เนื้อหา หรือคลิกปุ่มเครื่องมือด้านบนเพื่อใส่ตัวหนา สีเหลือง แทรกรูป แทรกลิงก์ หรือฝังวิดีโอได้เลย..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    รูปหน้าปก (อัปโหลดรูป หรือวางลิงก์รูปภาพ)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={postForm.cover_image}
+                      onChange={(e) => setPostForm({ ...postForm, cover_image: e.target.value })}
+                      placeholder="/uploads/... หรือ https://..."
+                      className="flex-1 min-w-[200px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                    />
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/25">
+                      {uploadingPostCover ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Upload className="h-4 w-4" />
+                      )}
+                      อัปโหลดรูปปก
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadPostCover}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {postForm.cover_image && (
+                    <div className="relative inline-block">
+                      <img
+                        src={postForm.cover_image}
+                        alt="Cover preview"
+                        className="h-28 w-48 rounded-xl object-cover border border-slate-700"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPostForm({ ...postForm, cover_image: '' })}
+                        className="absolute right-1.5 top-1.5 rounded-full bg-black/80 p-1 text-rose-300 hover:bg-black"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Multi-image gallery upload */}
+                <div className="space-y-2 rounded-xl border border-slate-800 bg-[#080c14] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-slate-200">
+                        รูปภาพประกอบเพิ่มเติมในบทความ ({(postForm.images || []).length} รูป)
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        อัปโหลดได้หลายรูปพร้อมกัน จะแสดงเรียงสวยๆ ด้านล่างเนื้อหาเหมือนหน้าข่าวเกม
+                      </div>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25">
+                      {uploadingPostImages ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Upload className="h-4 w-4" />
+                      )}
+                      เพิ่มรูปประกอบ (เลือกได้หลายรูป)
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*"
+                        onChange={handleUploadPostImages}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {(postForm.images || []).length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
+                      {(postForm.images || []).map((imgUrl, idx) => (
+                        <div
+                          key={idx}
+                          className="relative overflow-hidden rounded-xl border border-slate-700 bg-slate-950"
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={`Gallery ${idx + 1}`}
+                            className="aspect-video w-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPostForm((p) => ({
+                                ...p,
+                                images: (p.images || []).filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="absolute right-1.5 top-1.5 rounded-full bg-black/80 p-1 text-rose-300 hover:bg-black"
+                            title="ลบรูปนี้"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Article Preview (img4 style) */}
+                {showPostPreview && (
+                  <div className="rounded-2xl border border-amber-400/40 bg-[#070b13] p-5 space-y-4">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                      <span className="text-xs font-bold text-amber-300">
+                        ตัวอย่างการแสดงผลหน้าเว็บ (Live Preview)
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {postForm.type === 'event' ? '/events' : '/articles'}
+                      </span>
+                    </div>
+                    <div className="mx-auto max-w-2xl space-y-4">
+                      <div className="space-y-1.5">
+                        <span
+                          className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                            postForm.type === 'event'
+                              ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                              : 'border-cyan-400/40 bg-cyan-400/15 text-cyan-300'
+                          }`}
+                        >
+                          {postForm.type === 'event' ? 'กิจกรรม' : 'บทความ'}
+                        </span>
+                        <h3 className="font-display text-xl sm:text-2xl font-extrabold text-white">
+                          {postForm.title || 'ยังไม่ได้ใส่หัวข้อ...'}
+                        </h3>
+                        {postForm.summary && (
+                          <p className="text-xs sm:text-sm text-cyan-200/90">{postForm.summary}</p>
+                        )}
+                      </div>
+                      {postForm.cover_image && (
+                        <div className="overflow-hidden rounded-2xl border border-slate-800">
+                          <img
+                            src={postForm.cover_image}
+                            alt="Cover"
+                            className="w-full aspect-[16/9] object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="rounded-xl border border-slate-800 bg-[#0d1424] p-4">
+                        <RichPostContent content={postForm.content} />
+                      </div>
+                      {(postForm.images || []).length > 0 && (
+                        <div className="space-y-3">
+                          {(postForm.images || []).map((imgUrl, idx) => (
+                            <div
+                              key={idx}
+                              className="overflow-hidden rounded-xl border border-slate-800"
+                            >
+                              <img src={imgUrl} alt="" className="w-full h-auto object-contain" />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-200">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={postForm.published}
+                        onChange={(e) => setPostForm({ ...postForm, published: e.target.checked })}
+                        className="rounded border-slate-600 bg-slate-900 text-cyan-500"
+                      />
+                      <span>เผยแพร่หน้าร้าน</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={postForm.pinned}
+                        onChange={(e) => setPostForm({ ...postForm, pinned: e.target.checked })}
+                        className="rounded border-slate-600 bg-slate-900 text-amber-400"
+                      />
+                      <span>ปักหมุดไว้ด้านบนสุด</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingPost}
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow hover:brightness-110 disabled:opacity-50"
+                  >
+                    {savingPost ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+                    {postForm.id ? 'บันทึกการแก้ไข' : 'โพสต์เลย'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Existing Posts List */}
+              <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-bold text-white">
+                    รายการโพสต์ทั้งหมด ({displayedPosts.length})
+                  </h3>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { id: 'all', label: 'ทั้งหมด' },
+                      { id: 'event', label: 'กิจกรรม' },
+                      { id: 'article', label: 'บทความ' },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setPostFilter(f.id)}
+                        className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                          postFilter === f.id
+                            ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                            : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {displayedPosts.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-500">
+                    ยังไม่มีโพสต์ในหมวดนี้
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {displayedPosts.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080c14] p-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {p.cover_image ? (
+                            <img
+                              src={p.cover_image}
+                              alt=""
+                              className="h-14 w-20 shrink-0 rounded-lg object-cover border border-slate-700"
+                            />
+                          ) : (
+                            <div className="flex h-14 w-20 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-[10px] text-slate-500">
+                              ไม่มีรูป
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                                  p.type === 'event'
+                                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                                    : 'border-cyan-400/40 bg-cyan-400/15 text-cyan-300'
+                                }`}
+                              >
+                                {p.type === 'event' ? 'กิจกรรม' : 'บทความ'}
+                              </span>
+                              {p.pinned && (
+                                <span className="rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                                  ปักหมุด
+                                </span>
+                              )}
+                              {!p.published && (
+                                <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">
+                                  ซ่อนอยู่
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 truncate font-display text-sm font-bold text-white">
+                              {p.title}
+                            </div>
+                            <div className="truncate text-[11px] text-slate-400">
+                              {p.summary || p.content?.slice(0, 80) || '—'} •{' '}
+                              {new Date(p.created_at).toLocaleDateString('th-TH')}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPostForm({
+                                id: p.id,
+                                type: p.type,
+                                title: p.title,
+                                summary: p.summary || '',
+                                content: p.content || '',
+                                cover_image: p.cover_image || '',
+                                images: Array.isArray(p.images) ? p.images : [],
+                                meta: {
+                                  reward: p.meta?.reward || '',
+                                  duration: p.meta?.duration || '',
+                                  schedule: p.meta?.schedule || '',
+                                  join_label: p.meta?.join_label || '',
+                                  join_url: p.meta?.join_url || '',
+                                },
+                                published: Boolean(p.published),
+                                pinned: Boolean(p.pinned),
+                              });
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-800"
+                          >
+                            <Pencil className="h-3.5 w-3.5" /> แก้ไข
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePost(p)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ==================== TAB 4: USERS & POINTS ==================== */}
+        {tab === 'users' && (() => {
+          const uq = userSearch.trim().toLowerCase();
+          const filteredUsers = usersList.filter(
+            (u) =>
+              !uq ||
+              String(u.username || '').toLowerCase().includes(uq) ||
+              String(u.email || '').toLowerCase().includes(uq)
+          );
+          return (
+          <div className="space-y-4 max-w-5xl mx-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white">
+                  จัดการสมาชิก / Role Manager &amp; ประวัติ ({usersList.length} บัญชี)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  กำหนดสิทธิ์ Admin / Staff / User, ปรับพอยต์, แก้ชื่อผู้ใช้/รหัสผ่าน และเช็กประวัติการสั่งซื้อ &amp; เติมเงินของสมาชิกทุกคน
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="ค้นหาชื่อผู้ใช้ / อีเมล..."
+                    className="w-48 rounded-xl border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-3 text-xs text-white outline-none focus:border-cyan-400"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={loadDashboardData}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> รีเฟรช
+                </button>
+              </div>
+            </div>
+
+            {filteredUsers.length === 0 ? (
+              <div className="rounded-2xl border border-slate-800 bg-[#0d1424] py-14 text-center text-sm text-slate-400">
+                {userSearch ? 'ไม่พบบัญชีสมาชิกที่ค้นหา' : 'ยังไม่มีสมาชิกสมัครใช้งาน'}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredUsers.map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-[#0e1526] p-4"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-sm font-bold text-white">
+                            {u.username}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase border ${
+                              u.role === 'admin'
+                                ? 'border-amber-400/50 bg-amber-400/20 text-amber-300'
+                                : u.role === 'staff'
+                                  ? 'border-cyan-400/50 bg-cyan-400/20 text-cyan-300'
+                                  : 'border-slate-700 bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {u.role || 'user'}
+                          </span>
+                          <span className="rounded-lg bg-amber-400/15 px-2.5 py-0.5 font-display text-xs font-bold text-amber-300 border border-amber-400/30">
+                            {Number(u.points || 0).toLocaleString('th-TH')} พอยต์
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-400">
+                          {u.email ? `${u.email} • ` : ''}
+                          สมัครเมื่อ: {new Date(u.created_at).toLocaleString('th-TH')} • ซื้อ {u.order_count || 0} ครั้ง • เติมเงิน/ปรับยอด {u.tx_count || 0} ครั้ง
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openUserManager(u, 'orders')}
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          <ReceiptText className="h-3.5 w-3.5" />
+                          ประวัติซื้อ ({u.order_count || 0})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openUserManager(u, 'topups')}
+                          className="inline-flex items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-400/10 px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-400/20"
+                        >
+                          <Wallet className="h-3.5 w-3.5" />
+                          ประวัติเติม ({u.tx_count || 0})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openUserManager(u, 'edit')}
+                          className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/25"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          แก้ชื่อ/รหัสผ่าน
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3">
+                      <select
+                        value={u.role || 'user'}
+                        disabled={String(u.username || '').toLowerCase() === 'rexiz'}
+                        onChange={(e) => handleChangeRole(u.id, e.target.value)}
+                        title="เปลี่ยนบทบาท (Role Manager)"
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 disabled:opacity-50"
+                      >
+                        <option value="user">User (สมาชิก)</option>
+                        <option value="staff">Staff (ทีมงาน)</option>
+                        <option value="admin">Admin (ผู้ดูแล)</option>
+                      </select>
+                      <input
+                        type="number"
+                        value={pointsDeltaMap[u.id] || ''}
+                        onChange={(e) =>
+                          setPointsDeltaMap((p) => ({ ...p, [u.id]: e.target.value }))
+                        }
+                        placeholder="+100 หรือ -50"
+                        className="w-28 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        value={pointsNoteMap[u.id] || ''}
+                        onChange={(e) =>
+                          setPointsNoteMap((p) => ({ ...p, [u.id]: e.target.value }))
+                        }
+                        placeholder="หมายเหตุ (ถ้ามี)"
+                        className="w-40 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={adjustingUserId === u.id}
+                        onClick={() => handleAdjustPoints(u.id)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                      >
+                        {adjustingUserId === u.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        ปรับพอยต์
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* User Manager Modal */}
+            {selectedUserModal && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+                onClick={() => setSelectedUserModal(null)}
+              >
+                <div
+                  className="w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#0d1321] shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {/* Modal Header */}
+                  <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-display text-base font-bold text-white">
+                          จัดการบัญชี: {selectedUserModal.user?.username}
+                        </h3>
+                        <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300 border border-amber-400/30">
+                          {Number(selectedUserModal.user?.points || 0).toLocaleString('th-TH')} พอยต์
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        {selectedUserModal.user?.email || 'ยังไม่ได้ผูกอีเมล'} • Role: {selectedUserModal.user?.role || 'user'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedUserModal(null)}
+                      className="rounded-full bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Modal Tabs */}
+                  <div className="flex gap-1 border-b border-slate-800 bg-[#080c14] px-5 py-2.5">
+                    {[
+                      { id: 'edit', label: 'แก้ชื่อ / รหัสผ่าน', icon: KeyRound },
+                      {
+                        id: 'orders',
+                        label: `ประวัติการสั่งซื้อ (${selectedUserModal.orders?.length || 0})`,
+                        icon: ReceiptText,
+                      },
+                      {
+                        id: 'topups',
+                        label: `ประวัติการเติมเงิน (${selectedUserModal.transactions?.length || 0})`,
+                        icon: Wallet,
+                      },
+                    ].map((t) => {
+                      const Icon = t.icon;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setUserModalTab(t.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                            userModalTab === t.id
+                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                              : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          {t.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Modal Body */}
+                  <div className="flex-1 overflow-y-auto p-5">
+                    {loadingUserModal ? (
+                      <div className="flex items-center justify-center py-12 text-slate-400">
+                        <Loader2 className="h-6 w-6 animate-spin text-cyan-400" />
+                      </div>
+                    ) : userModalTab === 'edit' ? (
+                      <form onSubmit={handleSaveUserEdit} className="space-y-4">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-300">
+                            ชื่อผู้ใช้ (Username)
+                          </label>
+                          <input
+                            type="text"
+                            value={editUsername}
+                            disabled={
+                              String(selectedUserModal.user?.username || '').toLowerCase() === 'rexiz'
+                            }
+                            onChange={(e) => setEditUsername(e.target.value)}
+                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white outline-none focus:border-cyan-400 disabled:opacity-50"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-300">
+                            อีเมล (Email)
+                          </label>
+                          <input
+                            type="email"
+                            value={editEmail}
+                            onChange={(e) => setEditEmail(e.target.value)}
+                            placeholder="user@example.com"
+                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-amber-300">
+                            ตั้งรหัสผ่านใหม่ (เว้นว่างหากไม่ต้องการเปลี่ยน)
+                          </label>
+                          <input
+                            type="text"
+                            value={editNewPassword}
+                            onChange={(e) => setEditNewPassword(e.target.value)}
+                            placeholder="กรอกรหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)..."
+                            className="w-full rounded-xl border border-amber-500/40 bg-slate-900 px-3.5 py-2 text-sm text-white outline-none focus:border-amber-400"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={savingUserEdit}
+                          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow hover:brightness-110 disabled:opacity-50"
+                        >
+                          {savingUserEdit ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Save className="h-4 w-4" />
+                          )}
+                          บันทึกการเปลี่ยนแปลง
+                        </button>
+                      </form>
+                    ) : userModalTab === 'orders' ? (
+                      selectedUserModal.orders?.length === 0 ? (
+                        <div className="py-10 text-center text-xs text-slate-400">
+                          สมาชิกคนนี้ยังไม่มีประวัติการสั่งซื้อ
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {selectedUserModal.orders.map((ord) => (
+                            <div
+                              key={ord.id}
+                              className="rounded-xl border border-slate-800 bg-[#080c14] p-3.5 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-display text-xs sm:text-sm font-bold text-white">
+                                  #{ord.id} {ord.item_code ? `[${ord.item_code}] ` : ''}
+                                  {ord.item_title}
+                                </span>
+                                <span className="font-display text-xs font-bold text-amber-300">
+                                  -{Number(ord.price_points || 0).toLocaleString('th-TH')} พอยต์
+                                </span>
+                              </div>
+                              {ord.delivery_note && (
+                                <div className="rounded-lg bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-cyan-200 border border-slate-800 break-all select-all">
+                                  {ord.delivery_note}
+                                </div>
+                              )}
+                              <div className="text-[11px] text-slate-500">
+                                {new Date(ord.created_at).toLocaleString('th-TH')} • {ord.status}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    ) : selectedUserModal.transactions?.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-slate-400">
+                        สมาชิกคนนี้ยังไม่มีประวัติการเติมเงินหรือปรับพอยต์
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {selectedUserModal.transactions.map((tx) => (
+                          <div
+                            key={tx.id}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#080c14] px-3.5 py-2.5"
+                          >
+                            <div>
+                              <div className="text-xs font-bold text-white">
+                                {tx.note || tx.method}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {new Date(tx.created_at).toLocaleString('th-TH')} • {tx.method}
+                                {tx.trans_ref ? ` • Ref: ${tx.trans_ref}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              className={`font-display text-sm font-extrabold ${
+                                tx.points_delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {tx.points_delta >= 0 ? '+' : ''}
+                              {Number(tx.points_delta || 0).toLocaleString('th-TH')} พอยต์
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+          );
+        })()}
+
+        {/* ==================== TAB 5: SHOP SETTINGS ==================== */}
         {tab === 'settings' && (
           <div className="space-y-6 max-w-3xl mx-auto">
+            {/* Home Banner Slides Manager */}
+            <div className="rounded-2xl border border-cyan-500/30 bg-[#0e1526] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    สไลด์แบนเนอร์หน้าแรก ({homeSlides.length} รูป)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    อัปโหลดภาพแบนเนอร์โปรโมชันและตั้งลิงก์ปลายทาง (เช่น /products?game=tft หรือ https://...) เมื่อคลิกจะพาไปหน้านั้นทันที
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/25">
+                    {uploadingSlide ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4" />
+                    )}
+                    อัปโหลดรูปสไลด์
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      onChange={handleUploadHomeSlide}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={savingSlides}
+                    onClick={handleSaveHomeSlides}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    {savingSlides ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    บันทึกสไลด์
+                  </button>
+                </div>
+              </div>
+
+              {homeSlides.length === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-[#080c14] py-8 text-center text-xs text-slate-500">
+                  ยังไม่มีรูปสไลด์ (หน้าร้านจะแสดงแบนเนอร์ข้อความปกติจนกว่าจะอัปโหลดรูปสไลด์)
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {homeSlides.map((slide, idx) => (
+                    <div
+                      key={slide.id || idx}
+                      className="flex flex-col sm:flex-row gap-3 rounded-xl border border-slate-800 bg-[#080c14] p-3"
+                    >
+                      <img
+                        src={slide.image_url}
+                        alt=""
+                        className="h-24 sm:w-44 shrink-0 rounded-lg object-cover border border-slate-700"
+                      />
+                      <div className="flex-1 space-y-2">
+                        <input
+                          value={slide.link_url || ''}
+                          onChange={(e) => {
+                            const next = [...homeSlides];
+                            next[idx] = { ...next[idx], link_url: e.target.value };
+                            setHomeSlides(next);
+                          }}
+                          placeholder="ลิงก์เมื่อคลิก เช่น /products?game=roblox หรือ https://..."
+                          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                        />
+                        <input
+                          value={slide.title || ''}
+                          onChange={(e) => {
+                            const next = [...homeSlides];
+                            next[idx] = { ...next[idx], title: e.target.value };
+                            setHomeSlides(next);
+                          }}
+                          placeholder="คำอธิบายสั้นๆ มุมล่าง (เว้นว่างได้)"
+                          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                      <div className="flex sm:flex-col items-center justify-end gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setHomeSlides(homeSlides.filter((_, i) => i !== idx))}
+                          className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-2 text-rose-300 hover:bg-rose-500/20"
+                          title="ลบสไลด์นี้"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Recommended Items Manager */}
+            <div className="rounded-2xl border border-amber-400/30 bg-[#0e1526] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    สินค้าแนะนำหน้าแรก (เว้นว่าง = ดึงใหม่ล่าสุด 4 รายการอัตโนมัติ)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    ใส่รหัสหรือชื่อคั่นด้วยเครื่องหมายจุลภาค (,) เพื่อเลือกแสดงเองสูงสุดหมวดละ 4 รายการ
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingRec}
+                  onClick={handleSaveRecommended}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                >
+                  {savingRec ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  บันทึกสินค้าแนะนำ
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {/* Visibility Toggles */}
+                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-800 bg-[#080c14] px-3.5 py-2.5 text-xs text-slate-200">
+                  <span className="font-bold text-amber-300">เปิด/ปิดหมวดบนหน้าแรก:</span>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recShowGs}
+                      onChange={(e) => setRecShowGs(e.target.checked)}
+                    />
+                    <span>Golden Spatula</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recShowTft}
+                      onChange={(e) => setRecShowTft(e.target.checked)}
+                    />
+                    <span>TFT</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recShowRoblox}
+                      onChange={(e) => setRecShowRoblox(e.target.checked)}
+                    />
+                    <span>Roblox ไอดี</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recShowRobux}
+                      onChange={(e) => setRecShowRobux(e.target.checked)}
+                    />
+                    <span>เติมโรบัค</span>
+                  </label>
+                </div>
+
+                {/* GS Picker */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    ไอดีเกม Golden Spatula แนะนำ (เลือกสูงสุด 4 ตัว — กดเลือกจากปุ่มด้านล่างได้เลย)
+                  </label>
+                  <input
+                    value={recGsText}
+                    onChange={(e) => setRecGsText(e.target.value)}
+                    placeholder="เว้นว่างเพื่อดึงไอดีใหม่ล่าสุด 4 ตัวอัตโนมัติ"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pt-1">
+                    {listings
+                      .filter((l) => l.game === 'golden_spatula' && l.status === 'available')
+                      .slice(0, 24)
+                      .map((l) => {
+                        const selected = recGsText
+                          .split(',')
+                          .map((s) => s.trim().toUpperCase())
+                          .includes(String(l.code || '').toUpperCase());
+                        return (
+                          <button
+                            key={l.id}
+                            type="button"
+                            onClick={() => toggleCsvToken(recGsText, setRecGsText, l.code, 4)}
+                            className={`rounded-lg px-2 py-1 text-[11px] font-bold border transition ${
+                              selected
+                                ? 'border-amber-400 bg-amber-400 text-slate-950'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                            }`}
+                          >
+                            {l.code} (฿{Number(l.price_cash || 0).toLocaleString('th-TH')})
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                {/* TFT Picker */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    ไอดีเกม TFT แนะนำ (เลือกสูงสุด 4 ตัว — กดเลือกจากตัวที่มีของด้านล่างได้เลย)
+                  </label>
+                  <input
+                    value={recTftText}
+                    onChange={(e) => setRecTftText(e.target.value)}
+                    placeholder="เว้นว่างเพื่อดึงจิบิที่มีของ 4 ตัวอัตโนมัติ"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pt-1">
+                    {tftChibisAdmin
+                      .filter((c) => c.in_stock)
+                      .slice(0, 24)
+                      .map((c) => {
+                        const selected = recTftText
+                          .split(',')
+                          .map((s) => s.trim().toLowerCase())
+                          .includes(String(c.name || '').toLowerCase());
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => toggleCsvToken(recTftText, setRecTftText, c.name, 4)}
+                            className={`rounded-lg px-2 py-1 text-[11px] font-bold border transition ${
+                              selected
+                                ? 'border-cyan-400 bg-cyan-400 text-slate-950'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                            }`}
+                          >
+                            {c.name} ({c.stock_count})
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                {/* Roblox Picker */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    ไอดีเกม Roblox แนะนำ (เลือกสูงสุด 4 ตัว)
+                  </label>
+                  <input
+                    value={recRobloxText}
+                    onChange={(e) => setRecRobloxText(e.target.value)}
+                    placeholder="เว้นว่างเพื่อดึงไอดี Roblox ใหม่ล่าสุด 4 ตัวอัตโนมัติ"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pt-1">
+                    {listings
+                      .filter((l) => l.game === 'roblox' && l.status === 'available')
+                      .slice(0, 20)
+                      .map((l) => {
+                        const selected = recRobloxText
+                          .split(',')
+                          .map((s) => s.trim().toUpperCase())
+                          .includes(String(l.code || '').toUpperCase());
+                        return (
+                          <button
+                            key={l.id}
+                            type="button"
+                            onClick={() => toggleCsvToken(recRobloxText, setRecRobloxText, l.code, 4)}
+                            className={`rounded-lg px-2 py-1 text-[11px] font-bold border transition ${
+                              selected
+                                ? 'border-emerald-400 bg-emerald-400 text-slate-950'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                            }`}
+                          >
+                            {l.code} {l.rank_label ? `(${l.rank_label})` : ''}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <form
               onSubmit={handleSaveSettings}
               className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-4"
@@ -1533,6 +4597,21 @@ export default function AdminPage() {
                 />
               </div>
 
+              <div>
+                <label className="mb-1 block text-xs text-amber-300 font-semibold">
+                  ข้อความ "วิธีสั่งซื้อ Golden Spatula" (แสดงในหน้า /how-to-buy)
+                </label>
+                <textarea
+                  rows={4}
+                  value={settings.how_to_buy_gs_text || ''}
+                  onChange={(e) =>
+                    setSettings({ ...settings, how_to_buy_gs_text: e.target.value })
+                  }
+                  placeholder="1. เลือกไอดีที่ต้องการ..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </div>
+
               <hr className="border-slate-800" />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1576,6 +4655,28 @@ export default function AdminPage() {
                       setSettings({ ...settings, contact_facebook_url: e.target.value })
                     }
                     placeholder="https://facebook.com/..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">ชื่อปุ่ม Discord</label>
+                  <input
+                    value={settings.contact_discord_name || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, contact_discord_name: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">ลิงก์ Discord (เว้นว่างถ้าไม่แสดง)</label>
+                  <input
+                    value={settings.contact_discord_url || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, contact_discord_url: e.target.value })
+                    }
+                    placeholder="https://discord.gg/..."
                     className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
                   />
                 </div>

@@ -21,6 +21,8 @@ import {
 import {
   signAdminToken,
   requireAdmin,
+  signUserToken,
+  requireUser,
   createRateLimiter,
   getClientIp,
   isTurnstileEnabled,
@@ -30,12 +32,15 @@ import {
   parsePosterFilename,
   mergeHandoffPayloads,
   buildListingSearchText,
-  normalizeSearchToken,
+  fuzzyMatchSearchText,
 } from './handoffParser.js';
 import {
   syncRiotMythicChibis,
   syncGoogleSheet,
   generateSheetTemplateCsv,
+  importTftStockFromJson,
+  clearAllTftStock,
+  recalculateTftStockCounts,
 } from './tftSync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +70,7 @@ app.use((req, res, next) => {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' data: blob: https:",
-      "frame-src https://challenges.cloudflare.com",
+      "frame-src https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com",
       "connect-src 'self' https://challenges.cloudflare.com",
       "object-src 'none'",
       "base-uri 'self'",
@@ -214,17 +219,13 @@ app.get('/api/listings', (req, res) => {
   let rows = db.prepare(sql).all(...params).map(serializeListing);
   const minInstallmentPrice = Number(getSetting('installment_min_price', '3000')) || 0;
 
-  // Apply search query (token-based against normalized search_text)
+  // Apply OCR-tolerant fuzzy search query against normalized search_text
   const rawQ = String(q || '').trim();
   if (rawQ) {
-    const tokens = normalizeSearchToken(rawQ).split(/\s+/).filter(Boolean);
     const rawSearchMap = new Map(
       db.prepare('SELECT id, search_text FROM listings').all().map((r) => [r.id, r.search_text || ''])
     );
-    rows = rows.filter((item) => {
-      const hay = rawSearchMap.get(item.id) || '';
-      return tokens.every((tok) => hay.includes(tok));
-    });
+    rows = rows.filter((item) => fuzzyMatchSearchText(rawSearchMap.get(item.id) || '', rawQ));
   }
 
   if (installment_only === '1' || installment_only === 'true') {
@@ -286,6 +287,49 @@ app.get('/api/listings', (req, res) => {
   });
 });
 
+function serializePost(r) {
+  let images = [];
+  let meta = {};
+  try {
+    images = JSON.parse(r.images_json || '[]');
+    if (!Array.isArray(images)) images = [];
+  } catch {
+    images = [];
+  }
+  try {
+    meta = JSON.parse(r.meta_json || '{}');
+    if (!meta || typeof meta !== 'object') meta = {};
+  } catch {
+    meta = {};
+  }
+  return {
+    ...r,
+    images,
+    meta,
+    published: Boolean(r.published),
+    pinned: Boolean(r.pinned),
+  };
+}
+
+app.get('/api/posts', publicApiLimiter, (req, res) => {
+  const type = String(req.query.type || '').trim().toLowerCase();
+  let rows;
+  if (type === 'event' || type === 'article') {
+    rows = db
+      .prepare(
+        'SELECT * FROM posts WHERE type = ? AND published = 1 ORDER BY pinned DESC, id DESC'
+      )
+      .all(type);
+  } else {
+    rows = db
+      .prepare('SELECT * FROM posts WHERE published = 1 ORDER BY pinned DESC, id DESC')
+      .all();
+  }
+  res.json({
+    posts: rows.map(serializePost),
+  });
+});
+
 app.get('/api/listings/:id', (req, res) => {
   const row = db.prepare('SELECT * FROM listings WHERE id = ?').get(Number(req.params.id));
   if (!row) return res.status(404).json({ error: 'ไม่พบรายการสินค้านี้' });
@@ -297,7 +341,7 @@ app.get('/api/tft/chibis', (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
 
   const allRows = db
-    .prepare('SELECT * FROM tft_chibis ORDER BY in_stock DESC, name ASC')
+    .prepare('SELECT * FROM tft_chibis ORDER BY in_stock DESC, stock_count DESC, name ASC')
     .all();
 
   const total = allRows.length;
@@ -325,6 +369,401 @@ app.get('/api/tft/chibis', (req, res) => {
     last_riot_sync: getSetting('tft_last_riot_sync', ''),
     last_sheet_sync: getSetting('tft_last_sheet_sync', ''),
   });
+});
+
+app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
+  const chibiId = String(req.body?.chibi_id || '').trim();
+  if (!chibiId) {
+    return res.status(400).json({ error: 'กรุณาระบุรายการสินค้าที่ต้องการซื้อ' });
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const chibi = db
+      .prepare('SELECT id, name, price_cash, in_stock, stock_count FROM tft_chibis WHERE id = ?')
+      .get(chibiId);
+    if (!chibi) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'ไม่พบรายการจิบิที่ต้องการซื้อ' });
+    }
+
+    const price = Number(chibi.price_cash || 0);
+    if (!Number.isFinite(price) || price <= 0) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({ error: 'รายการนี้ยังไม่ได้ตั้งราคาขาย กรุณาติดต่อแอดมิน' });
+    }
+
+    const stockItem = db
+      .prepare(
+        "SELECT id, delivery_line FROM tft_stock_items WHERE chibi_id = ? AND status = 'available' ORDER BY id ASC LIMIT 1"
+      )
+      .get(chibiId);
+    if (!stockItem) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'ขออภัย สินค้ารายการนี้หมดสต็อกแล้ว' });
+    }
+
+    const user = db.prepare('SELECT id, username, points FROM users WHERE id = ?').get(req.user.id);
+    if (!user) {
+      db.exec('ROLLBACK');
+      return res.status(401).json({ error: 'ไม่พบบัญชีผู้ใช้' });
+    }
+
+    if (user.points < price) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({
+        error: `พอยต์ไม่เพียงพอ (ต้องใช้ ${price.toLocaleString('th-TH')} พอยต์ แต่คุณมี ${user.points.toLocaleString('th-TH')} พอยต์)`,
+        insufficient_points: true,
+        required_points: price,
+        current_points: user.points,
+      });
+    }
+
+    const now = new Date().toISOString();
+    const remainingPoints = user.points - price;
+
+    db.prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?').run(
+      remainingPoints,
+      now,
+      user.id
+    );
+
+    const orderInfo = db
+      .prepare(
+        'INSERT INTO orders (user_id, item_code, item_title, price_points, status, delivery_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(user.id, 'TFT', chibi.name, price, 'completed', stockItem.delivery_line, now);
+    const orderId = Number(orderInfo.lastInsertRowid);
+
+    db.prepare(
+      "UPDATE tft_stock_items SET status = 'sold', sold_to_user_id = ?, order_id = ?, sold_at = ? WHERE id = ?"
+    ).run(user.id, orderId, now, stockItem.id);
+
+    const remainRow = db
+      .prepare("SELECT COUNT(*) as c FROM tft_stock_items WHERE chibi_id = ? AND status = 'available'")
+      .get(chibiId);
+    const remainingStock = Number(remainRow?.c || 0);
+
+    db.prepare('UPDATE tft_chibis SET stock_count = ?, in_stock = ?, updated_at = ? WHERE id = ?').run(
+      remainingStock,
+      remainingStock > 0 ? 1 : 0,
+      now,
+      chibiId
+    );
+
+    db.exec('COMMIT');
+
+    res.json({
+      ok: true,
+      order_id: orderId,
+      chibi_id: chibi.id,
+      chibi_name: chibi.name,
+      price_points: price,
+      delivery_line: stockItem.delivery_line,
+      remaining_points: remainingPoints,
+      remaining_stock: remainingStock,
+      created_at: now,
+    });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    res.status(500).json({ error: err.message || 'ทำรายการสั่งซื้อไม่สำเร็จ' });
+  }
+});
+
+// ========================
+// CUSTOMER AUTH & POINTS WALLET
+// ========================
+
+const authRegisterLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+});
+
+const authLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+});
+
+const authResetLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+});
+
+async function sendRecoveryOtpEmail({ to, username, otp }) {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const fromAddr = (process.env.EMAIL_FROM || 'REXIZSHOP <noreply@rexiz.net>').trim();
+
+  if (resendKey) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddr,
+        to: [to],
+        subject: `[REXIZSHOP] รหัส OTP กู้คืนบัญชี (${otp})`,
+        html: `
+          <div style="font-family:sans-serif;max-width:460px;margin:auto;padding:24px;background:#0d1424;color:#f1f5f9;border-radius:16px">
+            <h2 style="color:#38bdf8;margin-top:0">REXIZSHOP — กู้คืนบัญชีผู้ใช้</h2>
+            <p>ชื่อผู้ใช้ (Username) ของคุณคือ: <strong style="color:#fbbf24">${username}</strong></p>
+            <p>รหัส OTP สำหรับตั้งรหัสผ่านใหม่ (ใช้ได้ภายใน 10 นาที):</p>
+            <div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:12px 20px;background:#1e293b;border-radius:12px;text-align:center;color:#38bdf8">${otp}</div>
+            <p style="font-size:12px;color:#94a3b8;margin-top:16px">หากคุณไม่ได้ทำรายการนี้ สามารถเพิกเฉยอีเมลนี้ได้ทันที</p>
+          </div>
+        `,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error('ส่งอีเมล OTP ไม่สำเร็จ กรุณาลองใหม่');
+    }
+    return { sent: true };
+  }
+
+  // Local dev / not configured yet: log OTP to server console cleanly
+  console.log(`[OTP Recovery] email=${to} username=${username} otp=${otp}`);
+  return { sent: false };
+}
+
+app.post('/api/auth/register', authRegisterLimiter, async (req, res) => {
+  const { username, email, password, turnstile_token } = req.body || {};
+
+  const turnstileCheck = await verifyTurnstileToken(turnstile_token, getClientIp(req));
+  if (!turnstileCheck.ok) {
+    return res.status(400).json({ error: turnstileCheck.error });
+  }
+
+  const cleanUser = String(username || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(cleanUser)) {
+    return res
+      .status(400)
+      .json({ error: 'ชื่อผู้ใช้ต้องเป็นภาษาอังกฤษ ตัวเลข หรือ _ ความยาว 3–24 ตัวอักษร' });
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res
+      .status(400)
+      .json({ error: 'กรุณากรอกอีเมลให้ถูกต้อง (สำหรับรับรหัส OTP กู้คืนบัญชี)' });
+  }
+  if (typeof password !== 'string' || password.length < 6 || password.length > 72) {
+    return res.status(400).json({ error: 'รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
+  }
+
+  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUser);
+  if (existing) {
+    return res.status(409).json({ error: 'ชื่อผู้ใช้นี้มีคนใช้งานแล้ว กรุณาใช้ชื่ออื่น' });
+  }
+  const existingEmail = db
+    .prepare("SELECT id FROM users WHERE LOWER(email) = ? AND email != ''")
+    .get(cleanEmail);
+  if (existingEmail) {
+    return res.status(409).json({ error: 'อีเมลนี้ถูกใช้สมัครสมาชิกแล้ว' });
+  }
+
+  // Automatically grant admin role to owner username "rexiz"
+  const role = cleanUser.toLowerCase() === 'rexiz' ? 'admin' : 'user';
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      'INSERT INTO users (username, email, role, password_hash, points, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)'
+    )
+    .run(cleanUser, cleanEmail, role, hashPassword(password), now, now);
+
+  const user = { id: Number(info.lastInsertRowid), username: cleanUser, email: cleanEmail, role, points: 0 };
+  const token = signUserToken(user);
+  res.status(201).json({ token, user });
+});
+
+app.post('/api/auth/login', authLoginLimiter, async (req, res) => {
+  const { username, password, turnstile_token } = req.body || {};
+
+  const turnstileCheck = await verifyTurnstileToken(turnstile_token, getClientIp(req));
+  if (!turnstileCheck.ok) {
+    return res.status(400).json({ error: turnstileCheck.error });
+  }
+
+  const cleanIdent = String(username || '').trim();
+  const row = db
+    .prepare(
+      "SELECT id, username, email, role, password_hash, points FROM users WHERE username = ? OR (LOWER(email) = ? AND email != '')"
+    )
+    .get(cleanIdent, cleanIdent.toLowerCase());
+
+  if (!row || !verifyPassword(String(password || ''), row.password_hash)) {
+    return res.status(401).json({ error: 'ชื่อผู้ใช้ / อีเมล หรือรหัสผ่านไม่ถูกต้อง' });
+  }
+
+  const user = {
+    id: row.id,
+    username: row.username,
+    email: row.email || '',
+    role: row.role || 'user',
+    points: row.points,
+  };
+  const token = signUserToken(user);
+  res.json({ token, user });
+});
+
+app.post('/api/auth/forgot-password', authResetLimiter, async (req, res) => {
+  const { email, turnstile_token } = req.body || {};
+  const turnstileCheck = await verifyTurnstileToken(turnstile_token, getClientIp(req));
+  if (!turnstileCheck.ok) {
+    return res.status(400).json({ error: turnstileCheck.error });
+  }
+
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'กรุณากรอกอีเมลให้ถูกต้อง' });
+  }
+
+  const user = db
+    .prepare("SELECT id, username, email FROM users WHERE LOWER(email) = ? AND email != ''")
+    .get(cleanEmail);
+
+  // Always return generic success to prevent email enumeration
+  if (!user) {
+    return res.json({
+      ok: true,
+      message: 'หากอีเมลนี้ลงทะเบียนไว้ ระบบได้ส่งรหัส OTP 6 หลักพร้อมชื่อผู้ใช้ไปที่อีเมลแล้ว',
+    });
+  }
+
+  const otp = String(crypto.randomInt(100000, 999999));
+  const otpHash = crypto.createHash('sha256').update(otp).digest('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
+
+  db.prepare(
+    'INSERT INTO password_resets (user_id, email, otp_hash, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)'
+  ).run(user.id, cleanEmail, otpHash, expiresAt, now.toISOString());
+
+  try {
+    const mail = await sendRecoveryOtpEmail({ to: cleanEmail, username: user.username, otp });
+    res.json({
+      ok: true,
+      email_configured: mail.sent,
+      message: mail.sent
+        ? 'ส่งรหัส OTP 6 หลัก (พร้อมชื่อผู้ใช้) ไปที่อีเมลของคุณแล้ว กรุณาตรวจสอบกล่องจดหมาย'
+        : 'สร้างรหัส OTP แล้ว (ยังไม่ได้ตั้งค่า RESEND_API_KEY บนเซิร์ฟเวอร์ — ดูรหัส OTP ได้ใน Server Log สำหรับทดสอบ)',
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'ส่งอีเมล OTP ไม่สำเร็จ' });
+  }
+});
+
+app.post('/api/auth/reset-password', authResetLimiter, (req, res) => {
+  const { email, otp, new_password } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanOtp = String(otp || '').trim();
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'กรุณากรอกอีเมลให้ถูกต้อง' });
+  }
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    return res.status(400).json({ error: 'รหัส OTP ต้องเป็นตัวเลข 6 หลัก' });
+  }
+  if (typeof new_password !== 'string' || new_password.length < 6 || new_password.length > 72) {
+    return res.status(400).json({ error: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' });
+  }
+
+  const otpHash = crypto.createHash('sha256').update(cleanOtp).digest('hex');
+  const record = db
+    .prepare(
+      'SELECT * FROM password_resets WHERE LOWER(email) = ? AND otp_hash = ? AND used = 0 ORDER BY id DESC LIMIT 1'
+    )
+    .get(cleanEmail, otpHash);
+
+  if (!record || new Date(record.expires_at).getTime() < Date.now()) {
+    return res.status(400).json({ error: 'รหัส OTP ไม่ถูกต้องหรือหมดอายุแล้ว กรุณาขอรหัสใหม่' });
+  }
+
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+      hashPassword(new_password),
+      now,
+      record.user_id
+    );
+    db.prepare('UPDATE password_resets SET used = 1 WHERE id = ?').run(record.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const user = db.prepare('SELECT username FROM users WHERE id = ?').get(record.user_id);
+  res.json({
+    ok: true,
+    username: user?.username || '',
+    message: `ตั้งรหัสผ่านใหม่สำเร็จ! สามารถเข้าสู่ระบบด้วยชื่อผู้ใช้ "${user?.username || ''}" ได้เลย`,
+  });
+});
+
+app.get('/api/auth/me', requireUser, (req, res) => {
+  const row = db
+    .prepare('SELECT id, username, email, role, points, created_at FROM users WHERE id = ?')
+    .get(req.user.id);
+  if (!row) return res.status(404).json({ error: 'ไม่พบบัญชีผู้ใช้' });
+
+  const transactions = db
+    .prepare(
+      'SELECT id, method, trans_ref, amount, points_delta, status, note, created_at FROM topup_transactions WHERE user_id = ? ORDER BY id DESC LIMIT 30'
+    )
+    .all(row.id);
+
+  const orders = db
+    .prepare(
+      'SELECT id, item_code, item_title, price_points, status, delivery_note, created_at FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 30'
+    )
+    .all(row.id);
+
+  res.json({ user: row, transactions, orders });
+});
+
+app.put('/api/auth/profile', requireUser, (req, res) => {
+  const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'กรุณากรอกอีเมลให้ถูกต้อง' });
+  }
+  const taken = db
+    .prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?')
+    .get(cleanEmail, req.user.id);
+  if (taken) {
+    return res.status(409).json({ error: 'อีเมลนี้ถูกใช้งานโดยบัญชีอื่นแล้ว' });
+  }
+  db.prepare('UPDATE users SET email = ?, updated_at = ? WHERE id = ?').run(
+    cleanEmail,
+    new Date().toISOString(),
+    req.user.id
+  );
+  const updated = db
+    .prepare('SELECT id, username, email, role, points, created_at FROM users WHERE id = ?')
+    .get(req.user.id);
+  res.json({ ok: true, user: updated });
+});
+
+app.post('/api/auth/change-password', requireUser, (req, res) => {
+  const { current_password, new_password } = req.body || {};
+  const row = db.prepare('SELECT id, password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (!row || !verifyPassword(String(current_password || ''), row.password_hash)) {
+    return res.status(400).json({ error: 'รหัสผ่านเดิมไม่ถูกต้อง' });
+  }
+  if (typeof new_password !== 'string' || new_password.length < 6 || new_password.length > 72) {
+    return res.status(400).json({ error: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' });
+  }
+  db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+    hashPassword(new_password),
+    new Date().toISOString(),
+    req.user.id
+  );
+  res.json({ ok: true, message: 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว' });
 });
 
 // ========================
@@ -1019,6 +1458,283 @@ app.delete('/api/admin/listings/:id', requireAdmin, (req, res) => {
 });
 
 // ========================
+// ADMIN STATUS SYNC (gs-status.json V3 > V2 > V1) & USER POINTS
+// ========================
+
+app.post('/api/admin/listings/sync-status', requireAdmin, adminActionLimiter, (req, res) => {
+  try {
+    const rawInput = req.body?.data ?? (req.body?.raw_json ? JSON.parse(String(req.body.raw_json).replace(/^\uFEFF/, '')) : req.body);
+    if (!rawInput || typeof rawInput !== 'object') {
+      return res.status(400).json({ error: 'ข้อมูล JSON สถานะไม่ถูกต้อง' });
+    }
+
+    const statusMap = {
+      'พร้อมขาย': 'available',
+      'ว่าง': 'available',
+      available: 'available',
+      'กำลังผ่อน': 'reserved',
+      'จองแล้ว': 'reserved',
+      reserved: 'reserved',
+      'ขายแล้ว': 'sold',
+      sold: 'sold',
+    };
+
+    const records = Array.isArray(rawInput)
+      ? rawInput
+      : rawInput.by_code && typeof rawInput.by_code === 'object'
+        ? Object.values(rawInput.by_code)
+        : Array.isArray(rawInput.items)
+          ? rawInput.items
+          : [];
+
+    const bestByCode = new Map();
+    for (const item of records) {
+      if (!item || typeof item !== 'object') continue;
+      const rawTag = String(item.tag || item.title || item.code || item.account || '').trim();
+      const m = rawTag.match(/GS#?(\d{2,6})(?:\s*V(\d+))?/i);
+      if (!m) continue;
+      const code = `GS${m[1].padStart(4, '0')}`;
+      const ver =
+        typeof item.version === 'number' && Number.isFinite(item.version)
+          ? item.version
+          : m[2]
+            ? parseInt(m[2], 10)
+            : 1;
+      const rawSt = String(item.status || item.status_th || '').trim();
+      const mapped = statusMap[rawSt.toLowerCase()] || statusMap[rawSt];
+      if (!mapped) continue;
+
+      const prev = bestByCode.get(code);
+      if (!prev || ver > prev.ver) {
+        bestByCode.set(code, {
+          code,
+          ver,
+          tag: rawTag,
+          status: mapped,
+          cost: Number.isFinite(Number(item.cost)) ? Math.max(0, Math.round(Number(item.cost))) : null,
+          sell_price: Number.isFinite(Number(item.sell_price)) && Number(item.sell_price) > 0
+            ? Math.round(Number(item.sell_price))
+            : null,
+          sold_at: item.sold_at ? String(item.sold_at).trim() : '',
+        });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const updateFullStmt = db.prepare(
+      'UPDATE listings SET status = ?, cost_price = COALESCE(?, cost_price), sold_at = ?, updated_at = ? WHERE id = ?'
+    );
+    const updateCostOnlyStmt = db.prepare(
+      'UPDATE listings SET cost_price = COALESCE(?, cost_price), sold_at = ? WHERE id = ?'
+    );
+    const existingRows = db.prepare('SELECT id, code, status, cost_price, sold_at FROM listings').all();
+    const byUpper = new Map(existingRows.map((r) => [r.code.toUpperCase(), r]));
+
+    const changes = [];
+    let unchanged = 0;
+    let costUpdated = 0;
+
+    db.exec('BEGIN');
+    try {
+      for (const [code, info] of bestByCode.entries()) {
+        const row = byUpper.get(code);
+        if (!row) continue;
+        const nextSoldAt = info.sold_at || row.sold_at || '';
+        const costChanged = info.cost !== null && info.cost !== Number(row.cost_price || 0);
+        const soldAtChanged = nextSoldAt !== String(row.sold_at || '');
+        if (row.status === info.status) {
+          if (costChanged || soldAtChanged) {
+            updateCostOnlyStmt.run(info.cost, nextSoldAt, row.id);
+            costUpdated++;
+          } else {
+            unchanged++;
+          }
+          continue;
+        }
+        updateFullStmt.run(info.status, info.cost, nextSoldAt, now, row.id);
+        changes.push({ code, from: row.status, to: info.status, tag: info.tag, version: info.ver });
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+
+    res.json({
+      total_parsed: bestByCode.size,
+      updated: changes.length,
+      cost_updated: costUpdated,
+      unchanged,
+      changes,
+    });
+  } catch (err) {
+    res.status(400).json({ error: `อัปเดตสถานะไม่สำเร็จ: ${err.message}` });
+  }
+});
+
+app.get('/api/admin/users', requireAdmin, (_req, res) => {
+  const users = db
+    .prepare(`
+      SELECT u.id, u.username, u.email, u.role, u.points, u.created_at, u.updated_at,
+        (SELECT COUNT(*) FROM topup_transactions t WHERE t.user_id = u.id) as tx_count,
+        (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) as order_count
+      FROM users u
+      ORDER BY CASE u.role WHEN 'admin' THEN 0 WHEN 'staff' THEN 1 ELSE 2 END ASC, u.id DESC
+    `)
+    .all();
+  res.json({ users });
+});
+
+app.get('/api/admin/users/:id/details', requireAdmin, (req, res) => {
+  const userId = Number(req.params.id);
+  const user = db
+    .prepare('SELECT id, username, email, role, points, created_at, updated_at FROM users WHERE id = ?')
+    .get(userId);
+  if (!user) return res.status(404).json({ error: 'ไม่พบบัญชีสมาชิกนี้' });
+
+  const orders = db
+    .prepare(
+      'SELECT id, item_code, item_title, price_points, status, delivery_note, created_at FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 100'
+    )
+    .all(userId);
+
+  const transactions = db
+    .prepare(
+      'SELECT id, method, trans_ref, amount, points_delta, status, note, created_at FROM topup_transactions WHERE user_id = ? ORDER BY id DESC LIMIT 100'
+    )
+    .all(userId);
+
+  res.json({ user, orders, transactions });
+});
+
+app.patch('/api/admin/users/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const userId = Number(req.params.id);
+  const existing = db
+    .prepare('SELECT id, username, email, role, points FROM users WHERE id = ?')
+    .get(userId);
+  if (!existing) return res.status(404).json({ error: 'ไม่พบบัญชีสมาชิกนี้' });
+
+  const { username, email, new_password } = req.body || {};
+  let nextUsername = existing.username;
+  let nextEmail = existing.email || '';
+
+  if (username !== undefined) {
+    const cleanUser = String(username || '').trim();
+    if (!/^[a-zA-Z0-9_]{3,24}$/.test(cleanUser)) {
+      return res
+        .status(400)
+        .json({ error: 'ชื่อผู้ใช้ต้องเป็นภาษาอังกฤษ ตัวเลข หรือ _ ความยาว 3–24 ตัวอักษร' });
+    }
+    if (existing.username.toLowerCase() === 'rexiz' && cleanUser.toLowerCase() !== 'rexiz') {
+      return res.status(400).json({ error: 'ไม่สามารถเปลี่ยนชื่อบัญชีหลัก rexiz ได้' });
+    }
+    const dupUser = db
+      .prepare('SELECT id FROM users WHERE LOWER(username) = ? AND id != ?')
+      .get(cleanUser.toLowerCase(), userId);
+    if (dupUser) {
+      return res.status(409).json({ error: 'ชื่อผู้ใช้นี้มีคนใช้งานแล้ว' });
+    }
+    nextUsername = cleanUser;
+  }
+
+  if (email !== undefined) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'รูปแบบอีเมลไม่ถูกต้อง' });
+    }
+    if (cleanEmail) {
+      const dupEmail = db
+        .prepare("SELECT id FROM users WHERE LOWER(email) = ? AND email != '' AND id != ?")
+        .get(cleanEmail, userId);
+      if (dupEmail) {
+        return res.status(409).json({ error: 'อีเมลนี้ถูกใช้งานโดยบัญชีอื่นแล้ว' });
+      }
+    }
+    nextEmail = cleanEmail;
+  }
+
+  let nextPwHash = null;
+  if (new_password !== undefined && String(new_password) !== '') {
+    const pw = String(new_password);
+    if (pw.length < 6 || pw.length > 72) {
+      return res.status(400).json({ error: 'รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
+    }
+    nextPwHash = hashPassword(pw);
+  }
+
+  const now = new Date().toISOString();
+  if (nextPwHash) {
+    db.prepare(
+      'UPDATE users SET username = ?, email = ?, password_hash = ?, updated_at = ? WHERE id = ?'
+    ).run(nextUsername, nextEmail, nextPwHash, now, userId);
+  } else {
+    db.prepare('UPDATE users SET username = ?, email = ?, updated_at = ? WHERE id = ?').run(
+      nextUsername,
+      nextEmail,
+      now,
+      userId
+    );
+  }
+
+  const updated = db
+    .prepare('SELECT id, username, email, role, points, created_at, updated_at FROM users WHERE id = ?')
+    .get(userId);
+  res.json({ ok: true, user: updated });
+});
+
+app.patch('/api/admin/users/:id/role', requireAdmin, adminActionLimiter, (req, res) => {
+  const userId = Number(req.params.id);
+  const nextRole = String(req.body?.role || '').trim().toLowerCase();
+  if (!['user', 'staff', 'admin'].includes(nextRole)) {
+    return res.status(400).json({ error: 'บทบาทไม่ถูกต้อง (user / staff / admin)' });
+  }
+  const user = db.prepare('SELECT id, username, role FROM users WHERE id = ?').get(userId);
+  if (!user) return res.status(404).json({ error: 'ไม่พบบัญชีสมาชิกนี้' });
+  if (user.username.toLowerCase() === 'rexiz' && nextRole !== 'admin') {
+    return res.status(400).json({ error: 'ไม่สามารถลดสิทธิ์บัญชีหลัก rexiz ได้' });
+  }
+  db.prepare('UPDATE users SET role = ?, updated_at = ? WHERE id = ?').run(
+    nextRole,
+    new Date().toISOString(),
+    userId
+  );
+  res.json({ ok: true, user: { ...user, role: nextRole } });
+});
+
+app.post('/api/admin/users/:id/points', requireAdmin, adminActionLimiter, (req, res) => {
+  const userId = Number(req.params.id);
+  const delta = parseInt(req.body?.delta, 10);
+  const note = String(req.body?.note || 'ปรับพอยต์โดยแอดมิน').trim();
+
+  if (!Number.isFinite(delta) || delta === 0) {
+    return res.status(400).json({ error: 'กรุณาระบุจำนวนพอยต์ที่ไม่ใช่ 0' });
+  }
+
+  const user = db.prepare('SELECT id, username, points FROM users WHERE id = ?').get(userId);
+  if (!user) return res.status(404).json({ error: 'ไม่พบบัญชีสมาชิกนี้' });
+
+  const nextPoints = user.points + delta;
+  if (nextPoints < 0) {
+    return res.status(400).json({ error: 'ยอดพอยต์ไม่สามารถติดลบได้' });
+  }
+
+  const now = new Date().toISOString();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?').run(nextPoints, now, userId);
+    db.prepare(
+      'INSERT INTO topup_transactions (user_id, method, trans_ref, amount, points_delta, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(userId, 'admin_adjust', null, Math.abs(delta), delta, 'completed', note, now);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  res.json({ ok: true, user: { ...user, points: nextPoints } });
+});
+
+// ========================
 // ADMIN TFT SYNC
 // ========================
 
@@ -1051,14 +1767,618 @@ app.get('/api/admin/tft/template.csv', requireAdmin, (_req, res) => {
   res.send(csv);
 });
 
+app.post('/api/admin/tft/import-json', requireAdmin, adminActionLimiter, (req, res) => {
+  try {
+    const { entries, raw_json, mode = 'add', default_price = null } = req.body || {};
+    let list = entries;
+    if (!list && raw_json) {
+      list = JSON.parse(String(raw_json).replace(/^\uFEFF/, ''));
+    }
+    const result = importTftStockFromJson(list, { mode, default_price });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'นำเข้า JSON สต็อก TFT ไม่สำเร็จ' });
+  }
+});
+
+app.get('/api/admin/tft/chibis', requireAdmin, (_req, res) => {
+  recalculateTftStockCounts();
+  const rows = db
+    .prepare(`
+      SELECT c.*,
+        (SELECT COUNT(*) FROM tft_stock_items s WHERE s.chibi_id = c.id AND s.status = 'available') as available_stock,
+        (SELECT COUNT(*) FROM tft_stock_items s WHERE s.chibi_id = c.id AND s.status = 'sold') as sold_count
+      FROM tft_chibis c
+      ORDER BY c.in_stock DESC, c.stock_count DESC, c.name ASC
+    `)
+    .all();
+
+  const totalAvailable = rows.reduce((sum, r) => sum + Number(r.available_stock || 0), 0);
+  const totalSold = rows.reduce((sum, r) => sum + Number(r.sold_count || 0), 0);
+
+  res.json({
+    chibis: rows.map((r) => ({
+      ...r,
+      in_stock: Boolean(r.in_stock),
+      stock_count: Number(r.available_stock || 0),
+      sold_count: Number(r.sold_count || 0),
+    })),
+    stats: {
+      total_chibis: rows.length,
+      in_stock_chibis: rows.filter((r) => r.in_stock === 1).length,
+      total_available_items: totalAvailable,
+      total_sold_items: totalSold,
+    },
+  });
+});
+
+app.patch('/api/admin/tft/chibis/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const existing = db.prepare('SELECT * FROM tft_chibis WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'ไม่พบรายการจิบิ' });
+
+  const b = req.body || {};
+  let priceCash = existing.price_cash;
+  if ('price_cash' in b) {
+    if (b.price_cash === '' || b.price_cash === null) {
+      priceCash = 100;
+    } else {
+      const n = Math.round(Number(b.price_cash));
+      if (!Number.isFinite(n) || n < 100) {
+        return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 พอยต์' });
+      }
+      priceCash = n;
+    }
+  }
+  const note = b.note !== undefined ? String(b.note).trim() : existing.note;
+  const installmentText =
+    b.installment_text !== undefined ? String(b.installment_text).trim() : existing.installment_text;
+
+  const now = new Date().toISOString();
+  db.prepare(
+    'UPDATE tft_chibis SET price_cash = ?, note = ?, installment_text = ?, updated_at = ? WHERE id = ?'
+  ).run(priceCash, note, installmentText, now, id);
+
+  const updated = db.prepare('SELECT * FROM tft_chibis WHERE id = ?').get(id);
+  res.json({ ...updated, in_stock: Boolean(updated.in_stock) });
+});
+
+app.post('/api/admin/tft/chibis/bulk-price', requireAdmin, adminActionLimiter, (req, res) => {
+  const { scope = 'in_stock', price_cash, updates } = req.body || {};
+  const now = new Date().toISOString();
+
+  if (Array.isArray(updates) && updates.length > 0) {
+    const stmt = db.prepare('UPDATE tft_chibis SET price_cash = ?, updated_at = ? WHERE id = ?');
+    let count = 0;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const u of updates) {
+        if (!u?.id) continue;
+        const p =
+          u.price_cash === '' || u.price_cash === null || u.price_cash === undefined
+            ? null
+            : Math.round(Number(u.price_cash));
+        const finalPrice = p !== null && Number.isFinite(p) && p > 0 ? p : null;
+        const info = stmt.run(finalPrice, now, String(u.id));
+        count += Number(info.changes || 0);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      return res.status(500).json({ error: err.message });
+    }
+    return res.json({ ok: true, updated: count });
+  }
+
+  const parsed = Math.round(Number(price_cash));
+  if (!Number.isFinite(parsed) || parsed < 100) {
+    return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 พอยต์' });
+  }
+
+  let info;
+  if (scope === 'all') {
+    info = db.prepare('UPDATE tft_chibis SET price_cash = ?, updated_at = ?').run(parsed, now);
+  } else {
+    info = db
+      .prepare('UPDATE tft_chibis SET price_cash = ?, updated_at = ? WHERE in_stock = 1')
+      .run(parsed, now);
+  }
+  res.json({ ok: true, updated: Number(info.changes || 0), price_cash: parsed, scope });
+});
+
+app.delete('/api/admin/tft/stock', requireAdmin, adminActionLimiter, (req, res) => {
+  const chibiId = req.query.chibi_id ? String(req.query.chibi_id).trim() : null;
+  const result = clearAllTftStock(chibiId);
+  res.json({ ok: true, ...result });
+});
+
+// ========================
+// ADMIN POSTS (EVENTS & ARTICLES)
+// ========================
+
+app.get('/api/admin/posts', requireAdmin, (_req, res) => {
+  const rows = db.prepare('SELECT * FROM posts ORDER BY pinned DESC, id DESC').all();
+  res.json({
+    posts: rows.map(serializePost),
+  });
+});
+
+app.post('/api/admin/posts', requireAdmin, adminActionLimiter, (req, res) => {
+  const b = req.body || {};
+  const type = b.type === 'article' ? 'article' : 'event';
+  const title = String(b.title || '').trim();
+  const summary = String(b.summary || '').trim();
+  const content = String(b.content || '').trim();
+  const coverImage = String(b.cover_image || '').trim();
+  const images = Array.isArray(b.images) ? b.images.filter((u) => typeof u === 'string' && u.trim()) : [];
+  const meta = b.meta && typeof b.meta === 'object' ? b.meta : {};
+  const published = b.published === false ? 0 : 1;
+  const pinned = b.pinned ? 1 : 0;
+
+  if (!title) return res.status(400).json({ error: 'กรุณาระบุหัวข้อ' });
+
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      'INSERT INTO posts (type, title, summary, content, cover_image, images_json, meta_json, published, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      type,
+      title,
+      summary,
+      content,
+      coverImage,
+      JSON.stringify(images),
+      JSON.stringify(meta),
+      published,
+      pinned,
+      now,
+      now
+    );
+
+  const created = db.prepare('SELECT * FROM posts WHERE id = ?').get(Number(info.lastInsertRowid));
+  res.status(201).json(serializePost(created));
+});
+
+app.put('/api/admin/posts/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM posts WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'ไม่พบโพสต์นี้' });
+
+  const b = req.body || {};
+  const type = b.type === 'article' ? 'article' : b.type === 'event' ? 'event' : existing.type;
+  const title = b.title !== undefined ? String(b.title).trim() : existing.title;
+  const summary = b.summary !== undefined ? String(b.summary).trim() : existing.summary;
+  const content = b.content !== undefined ? String(b.content).trim() : existing.content;
+  const coverImage = b.cover_image !== undefined ? String(b.cover_image).trim() : existing.cover_image;
+  const images = Array.isArray(b.images)
+    ? b.images.filter((u) => typeof u === 'string' && u.trim())
+    : JSON.parse(existing.images_json || '[]');
+  const meta =
+    b.meta && typeof b.meta === 'object' ? b.meta : JSON.parse(existing.meta_json || '{}');
+  const published = b.published !== undefined ? (b.published ? 1 : 0) : existing.published;
+  const pinned = b.pinned !== undefined ? (b.pinned ? 1 : 0) : existing.pinned;
+
+  if (!title) return res.status(400).json({ error: 'กรุณาระบุหัวข้อ' });
+
+  const now = new Date().toISOString();
+  db.prepare(
+    'UPDATE posts SET type = ?, title = ?, summary = ?, content = ?, cover_image = ?, images_json = ?, meta_json = ?, published = ?, pinned = ?, updated_at = ? WHERE id = ?'
+  ).run(
+    type,
+    title,
+    summary,
+    content,
+    coverImage,
+    JSON.stringify(images),
+    JSON.stringify(meta),
+    published,
+    pinned,
+    now,
+    id
+  );
+
+  const updated = db.prepare('SELECT * FROM posts WHERE id = ?').get(id);
+  res.json(serializePost(updated));
+});
+
+app.delete('/api/admin/posts/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM posts WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'ไม่พบโพสต์นี้' });
+
+  db.prepare('DELETE FROM posts WHERE id = ?').run(id);
+  res.json({ ok: true });
+});
+
+// ========================
+// ADMIN SALES & PROFIT DASHBOARD
+// ========================
+
+app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
+  const now = new Date();
+  // Use Thailand local date (UTC+7)
+  const thNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  const defaultToday = thNow.toISOString().slice(0, 10); // YYYY-MM-DD
+  const todayStr = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))
+    ? String(req.query.date)
+    : defaultToday;
+  const defaultMonth = todayStr.slice(0, 7); // YYYY-MM
+  const monthStr = /^\d{4}-\d{2}$/.test(String(req.query.month || ''))
+    ? String(req.query.month)
+    : defaultMonth;
+
+  const tftUnitCost = Math.max(0, Number(getSetting('tft_unit_cost', '0')) || 0);
+
+  const toThDate = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+    return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  };
+
+  const makeBucket = () => ({
+    today: { count: 0, revenue: 0, cost: 0, profit: 0 },
+    month: { count: 0, revenue: 0, cost: 0, profit: 0 },
+    total: { count: 0, revenue: 0, cost: 0, profit: 0 },
+  });
+
+  const sections = {
+    tft: makeBucket(),
+    golden_spatula: makeBucket(),
+    roblox: makeBucket(),
+  };
+
+  const addEntry = (secKey, dateIso, revenue, cost) => {
+    const b = sections[secKey];
+    if (!b) return;
+    const rev = Number(revenue) || 0;
+    const cst = Number(cost) || 0;
+    const prof = rev - cst;
+    const thDate = toThDate(dateIso);
+
+    b.total.count += 1;
+    b.total.revenue += rev;
+    b.total.cost += cst;
+    b.total.profit += prof;
+
+    if (thDate.startsWith(monthStr)) {
+      b.month.count += 1;
+      b.month.revenue += rev;
+      b.month.cost += cst;
+      b.month.profit += prof;
+    }
+    if (thDate === todayStr) {
+      b.today.count += 1;
+      b.today.revenue += rev;
+      b.today.cost += cst;
+      b.today.profit += prof;
+    }
+  };
+
+  // 1. TFT automated orders
+  const tftOrders = db
+    .prepare("SELECT price_points, created_at FROM orders WHERE item_code = 'TFT' AND status = 'completed'")
+    .all();
+  for (const o of tftOrders) {
+    addEntry('tft', o.created_at, o.price_points, tftUnitCost);
+  }
+
+  // 2. Sold Golden Spatula & Roblox listings
+  const soldListings = db
+    .prepare(
+      "SELECT game, price_cash, cost_price, COALESCE(NULLIF(sold_at, ''), updated_at) as effective_sold_at FROM listings WHERE status = 'sold'"
+    )
+    .all();
+  for (const l of soldListings) {
+    const secKey = l.game === 'roblox' ? 'roblox' : 'golden_spatula';
+    addEntry(secKey, l.effective_sold_at, l.price_cash, l.cost_price || 0);
+  }
+
+  // 3. Manual sales records (Robux, Gamepass, extra GS/TFT sales)
+  const manualSales = db
+    .prepare('SELECT * FROM sales_records ORDER BY sold_at DESC, id DESC LIMIT 200')
+    .all();
+  for (const s of manualSales) {
+    const secKey = ['tft', 'golden_spatula', 'roblox'].includes(s.section) ? s.section : 'roblox';
+    addEntry(secKey, s.sold_at, s.revenue, s.cost);
+  }
+
+  const sumPeriod = (period) => {
+    const count =
+      sections.tft[period].count +
+      sections.golden_spatula[period].count +
+      sections.roblox[period].count;
+    const revenue =
+      sections.tft[period].revenue +
+      sections.golden_spatula[period].revenue +
+      sections.roblox[period].revenue;
+    const cost =
+      sections.tft[period].cost +
+      sections.golden_spatula[period].cost +
+      sections.roblox[period].cost;
+    return { count, revenue, cost, profit: revenue - cost };
+  };
+
+  const monthlyExpenses = db
+    .prepare("SELECT * FROM monthly_expenses WHERE month = '' OR month = ? ORDER BY id DESC")
+    .all(monthStr);
+  const monthlyExpensesTotal = monthlyExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const allExpensesTotal = db
+    .prepare('SELECT COALESCE(SUM(amount), 0) as total FROM monthly_expenses')
+    .get().total;
+
+  // Unsold inventory cost (money currently tied up in unsold / installment accounts + unsold TFT stock)
+  const unsoldGsRow = db
+    .prepare(
+      "SELECT COUNT(*) as c, COALESCE(SUM(cost_price), 0) as cost, COALESCE(SUM(price_cash), 0) as potential_rev FROM listings WHERE game = 'golden_spatula' AND status != 'sold'"
+    )
+    .get();
+  const unsoldRobloxRow = db
+    .prepare(
+      "SELECT COUNT(*) as c, COALESCE(SUM(cost_price), 0) as cost, COALESCE(SUM(price_cash), 0) as potential_rev FROM listings WHERE game = 'roblox' AND status != 'sold'"
+    )
+    .get();
+  const unsoldTftRow = db
+    .prepare("SELECT COUNT(*) as c FROM tft_stock_items WHERE status = 'available'")
+    .get();
+  const unsoldTftCost = Number(unsoldTftRow?.c || 0) * tftUnitCost;
+
+  const unsoldTotalCost =
+    Number(unsoldGsRow?.cost || 0) + Number(unsoldRobloxRow?.cost || 0) + unsoldTftCost;
+  const totalSummary = sumPeriod('total');
+  const totalSpentAll = totalSummary.cost + unsoldTotalCost + Number(allExpensesTotal || 0);
+  const netCashFlow = totalSummary.revenue - totalSpentAll;
+
+  const monthSummary = sumPeriod('month');
+  const netProfitAfterExpenses = monthSummary.profit - monthlyExpensesTotal;
+
+  res.json({
+    today: todayStr,
+    month: monthStr,
+    tft_unit_cost: tftUnitCost,
+    summary: {
+      today: sumPeriod('today'),
+      month: {
+        ...monthSummary,
+        expenses: monthlyExpensesTotal,
+        net_profit: netProfitAfterExpenses,
+      },
+      total: totalSummary,
+    },
+    cashflow: {
+      total_revenue: totalSummary.revenue,
+      sold_cost: totalSummary.cost,
+      unsold_gs_count: Number(unsoldGsRow?.c || 0),
+      unsold_gs_cost: Number(unsoldGsRow?.cost || 0),
+      unsold_gs_potential_rev: Number(unsoldGsRow?.potential_rev || 0),
+      unsold_roblox_count: Number(unsoldRobloxRow?.c || 0),
+      unsold_roblox_cost: Number(unsoldRobloxRow?.cost || 0),
+      unsold_tft_count: Number(unsoldTftRow?.c || 0),
+      unsold_tft_cost: unsoldTftCost,
+      unsold_total_cost: unsoldTotalCost,
+      expenses_total: Number(allExpensesTotal || 0),
+      total_spent: totalSpentAll,
+      net_cashflow: netCashFlow,
+    },
+    sections,
+    manual_sales: manualSales,
+    monthly_expenses: monthlyExpenses,
+  });
+});
+
+app.post('/api/admin/expenses', requireAdmin, adminActionLimiter, (req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const amount = Math.max(0, Math.round(Number(b.amount) || 0));
+  const month = /^\d{4}-\d{2}$/.test(String(b.month || '')) ? String(b.month) : '';
+  const note = String(b.note || '').trim();
+
+  if (!title) return res.status(400).json({ error: 'กรุณาระบุชื่อค่าใช้จ่าย' });
+  if (amount <= 0) return res.status(400).json({ error: 'กรุณาระบุจำนวนเงินที่มากกว่า 0' });
+
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      'INSERT INTO monthly_expenses (title, amount, month, note, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(title, amount, month, note, now);
+
+  const created = db
+    .prepare('SELECT * FROM monthly_expenses WHERE id = ?')
+    .get(Number(info.lastInsertRowid));
+  res.status(201).json(created);
+});
+
+app.delete('/api/admin/expenses/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id FROM monthly_expenses WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'ไม่พบรายการค่าใช้จ่ายนี้' });
+  db.prepare('DELETE FROM monthly_expenses WHERE id = ?').run(id);
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/sales', requireAdmin, adminActionLimiter, (req, res) => {
+  const b = req.body || {};
+  const section = ['tft', 'golden_spatula', 'roblox'].includes(b.section) ? b.section : 'roblox';
+  const title = String(b.title || '').trim();
+  const revenue = Math.max(0, Math.round(Number(b.revenue) || 0));
+  const cost = Math.max(0, Math.round(Number(b.cost) || 0));
+  const note = String(b.note || '').trim();
+  const soldAt = b.sold_at ? String(b.sold_at).trim() : new Date().toISOString();
+
+  if (!title) return res.status(400).json({ error: 'กรุณาระบุชื่อรายการขาย' });
+
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      'INSERT INTO sales_records (section, title, revenue, cost, note, sold_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(section, title, revenue, cost, note, soldAt, now);
+
+  const created = db
+    .prepare('SELECT * FROM sales_records WHERE id = ?')
+    .get(Number(info.lastInsertRowid));
+  res.status(201).json(created);
+});
+
+app.delete('/api/admin/sales/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id FROM sales_records WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'ไม่พบรายการขายนี้' });
+  db.prepare('DELETE FROM sales_records WHERE id = ?').run(id);
+  res.json({ ok: true });
+});
+
+// ========================
+// SEO: ROBOTS.TXT, SITEMAP.XML & ROUTE META INJECTION
+// ========================
+
+const SEO_ROUTES = {
+  '/': {
+    title: 'REXIZSHOP — ขายไอดี Golden Spatula, TFT Mythic Chibi, Roblox เติมโรบัค กดเกมพาส',
+    desc: 'จำหน่ายไอดีเกม Golden Spatula, Teamfight Tactics (TFT) Mythic Chibi, ไอดี Roblox แมพต่างๆ, เติมโรบัค (Group/R+) และกดเกมพาส ราคาถูก ปลอดภัย 100%',
+  },
+  '/products': {
+    title: 'สินค้าทั้งหมด | REXIZSHOP',
+    desc: 'รวมสินค้าไอดีเกม Golden Spatula, TFT Mythic Chibi และบริการ Roblox ครบวงจรที่ REXIZSHOP',
+  },
+  '/golden-spatula': {
+    title: 'ไอดีเกม Golden Spatula (สด/ผ่อน) | REXIZSHOP',
+    desc: 'คลังไอดีเกม Golden Spatula คัดสรรทุกไอดี มีภาพสรุป ค้นหาชื่อจิบิและสนามได้ รองรับทั้งซื้อสดและผ่อนชำระ ปลอดภัย 100%',
+  },
+  '/gs': {
+    title: 'ไอดีเกม Golden Spatula (สด/ผ่อน) | REXIZSHOP',
+    desc: 'คลังไอดีเกม Golden Spatula คัดสรรทุกไอดี มีภาพสรุป ค้นหาชื่อจิบิและสนามได้ รองรับทั้งซื้อสดและผ่อนชำระ ปลอดภัย 100%',
+  },
+  '/tft': {
+    title: 'ไอดีเกม TFT (Teamfight Tactics) ระบบอัตโนมัติ 24 ชม. | REXIZSHOP',
+    desc: 'ซื้อไอดีเกม TFT (Teamfight Tactics) Mythic Chibi ด้วยพอยต์ รับรหัส id:password:reward อัตโนมัติทันทีตลอด 24 ชม.',
+  },
+  '/roblox': {
+    title: 'Roblox บริการขายไอดี, เติมโรบัค, กดเกมพาส | REXIZSHOP',
+    desc: 'ศูนย์รวมบริการ Roblox ครบวงจร: ขายไอดีแมพต่างๆ, ลิงค์และเรทเติมโรกลุ่ม, เรทเติมโรพลัส (R+), และกดเกมพาส ปลอดภัย 100%',
+  },
+  '/roblox/accounts': {
+    title: 'ขายไอดี Roblox แมพต่างๆ (Blox Fruits, Anime Vanguards) | REXIZSHOP',
+    desc: 'เลือกซื้อไอดีเกม Roblox แมพต่างๆ พร้อมภาพประกอบและรายละเอียดครบถ้วน ปลอดภัย 100%',
+  },
+  '/roblox/topup': {
+    title: 'เติมโรบัค Roblox (แบบกลุ่ม Group / แบบ R+) เรทถูก | REXIZSHOP',
+    desc: 'บริการเติมโรบัค Roblox แบบกลุ่ม (เข้ากลุ่ม 14 วัน) และแบบส่งพลัส R+ พร้อมเครื่องคำนวณเรทอัตโนมัติ',
+  },
+  '/topup': {
+    title: 'เติมโรบัค Roblox (แบบกลุ่ม Group / แบบ R+) เรทถูก | REXIZSHOP',
+    desc: 'บริการเติมโรบัค Roblox แบบกลุ่ม (เข้ากลุ่ม 14 วัน) และแบบส่งพลัส R+ พร้อมเครื่องคำนวณเรทอัตโนมัติ',
+  },
+  '/roblox/gamepass': {
+    title: 'กดเกมพาส Roblox (Gift Gamepass) เลือกแมพหรือคำนวณเองได้ | REXIZSHOP',
+    desc: 'บริการกดเกมพาส Roblox ทุกแมพ (Blox Fruits, Anime Vanguards และแมพอื่นๆ) พร้อมเครื่องคำนวณราคาเกมพาส',
+  },
+  '/rb-gamepass': {
+    title: 'กดเกมพาส Roblox (Gift Gamepass) เลือกแมพหรือคำนวณเองได้ | REXIZSHOP',
+    desc: 'บริการกดเกมพาส Roblox ทุกแมพ (Blox Fruits, Anime Vanguards และแมพอื่นๆ) พร้อมเครื่องคำนวณราคาเกมพาส',
+  },
+  '/events': {
+    title: 'กิจกรรม & โปรโมชันพิเศษ | REXIZSHOP',
+    desc: 'ติดตามกิจกรรมแจกของรางวัลและโปรโมชันพิเศษจากร้าน REXIZSHOP',
+  },
+  '/articles': {
+    title: 'บทความ & คู่มือเกม | REXIZSHOP',
+    desc: 'บทความแนะนำการเลือกซื้อไอดี วิธีดูแลความปลอดภัย และข่าวอัปเดตเกมจาก REXIZSHOP',
+  },
+  '/how-to-buy': {
+    title: 'วิธีการสั่งซื้อ & ใช้งานระบบ | REXIZSHOP',
+    desc: 'ขั้นตอนการสั่งซื้อไอดี Golden Spatula, การเติมพอยต์ซื้อ TFT อัตโนมัติ และตัวอย่างสัญญาผ่อนชำระ',
+  },
+};
+
+function getSiteOrigin(req) {
+  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'rexiz.net';
+  return `${proto}://${host}`;
+}
+
+app.get('/robots.txt', (req, res) => {
+  const origin = getSiteOrigin(req);
+  res.type('text/plain').send(
+    [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /admin',
+      'Disallow: /api/',
+      'Disallow: /account/',
+      `Sitemap: ${origin}/sitemap.xml`,
+    ].join('\n')
+  );
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const origin = getSiteOrigin(req);
+  const paths = [
+    '/',
+    '/products',
+    '/golden-spatula',
+    '/tft',
+    '/roblox',
+    '/roblox/accounts',
+    '/roblox/topup',
+    '/roblox/gamepass',
+    '/topup',
+    '/rb-gamepass',
+    '/events',
+    '/articles',
+    '/how-to-buy',
+  ];
+  const today = new Date().toISOString().slice(0, 10);
+  const urlsXml = paths
+    .map(
+      (p) =>
+        `  <url><loc>${origin}${p}</loc><lastmod>${today}</lastmod><changefreq>${
+          p === '/' || p === '/golden-spatula' || p === '/tft' ? 'daily' : 'weekly'
+        }</changefreq><priority>${p === '/' ? '1.0' : '0.8'}</priority></url>`
+    )
+    .join('\n');
+  res
+    .type('application/xml')
+    .send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>`
+    );
+});
+
 // ========================
 // STATIC FRONTEND (PRODUCTION)
 // ========================
 
 if (fs.existsSync(CLIENT_DIST)) {
-  app.use(express.static(CLIENT_DIST));
-  app.get('/{*splat}', (_req, res) => {
-    res.sendFile(path.join(CLIENT_DIST, 'index.html'));
+  app.use(express.static(CLIENT_DIST, { index: false }));
+  app.get('/{*splat}', (req, res) => {
+    const indexPath = path.join(CLIENT_DIST, 'index.html');
+    const cleanPath = (req.path || '/').replace(/\/+$/, '') || '/';
+    const meta = SEO_ROUTES[cleanPath];
+    if (!meta) {
+      return res.sendFile(indexPath);
+    }
+    try {
+      const origin = getSiteOrigin(req);
+      const escapeAttr = (s) =>
+        String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      let html = fs.readFileSync(indexPath, 'utf8');
+      html = html.replace(/<title>[^<]*<\/title>/i, `<title>${escapeAttr(meta.title)}</title>`);
+      const ogTags = [
+        `<meta name="description" content="${escapeAttr(meta.desc)}" />`,
+        `<meta property="og:title" content="${escapeAttr(meta.title)}" />`,
+        `<meta property="og:description" content="${escapeAttr(meta.desc)}" />`,
+        `<meta property="og:url" content="${escapeAttr(origin + cleanPath)}" />`,
+        `<meta property="og:type" content="website" />`,
+        `<link rel="canonical" href="${escapeAttr(origin + cleanPath)}" />`,
+      ].join('\n    ');
+      html = html.replace('</head>', `    ${ogTags}\n  </head>`);
+      res.type('html').send(html);
+    } catch {
+      res.sendFile(indexPath);
+    }
   });
 }
 

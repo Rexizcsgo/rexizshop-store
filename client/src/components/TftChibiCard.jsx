@@ -1,7 +1,10 @@
-import { formatBaht } from '../api.js';
+import { ShoppingCart } from 'lucide-react';
+import { formatPoints } from '../api.js';
 
 export default function TftChibiCard({ chibi, onSelect }) {
-  const inStock = Boolean(chibi.in_stock);
+  const stockCount = Number(chibi.stock_count || 0);
+  const inStock = Boolean(chibi.in_stock) && stockCount > 0;
+  const canInstantBuy = inStock && Number(chibi.price_cash || 0) > 0;
 
   return (
     <button
@@ -25,13 +28,13 @@ export default function TftChibiCard({ chibi, onSelect }) {
         {/* Stock pill */}
         <div className="absolute right-2 top-2">
           {inStock ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow">
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/95 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950 shadow">
               <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />
-              มีของ
+              พร้อมขาย
             </span>
           ) : (
             <span className="rounded-full bg-slate-800/90 px-2 py-0.5 text-[10px] font-bold text-slate-300 border border-slate-700">
-              หมด
+              สินค้าหมด
             </span>
           )}
         </div>
@@ -44,26 +47,37 @@ export default function TftChibiCard({ chibi, onSelect }) {
         </div>
       </div>
 
-      {/* Body */}
-      <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5 sm:p-3">
+        {/* Body */}
+      <div className="flex flex-1 flex-col justify-between gap-2 p-2.5 sm:p-3">
         <div className="line-clamp-2 font-display text-xs sm:text-[13px] font-bold leading-snug text-white group-hover:text-amber-300 transition-colors">
           {chibi.name}
         </div>
 
-        <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-800/80">
-          {inStock && chibi.price_cash ? (
-            <span className="font-display text-sm font-extrabold text-cyan-300">
-              {formatBaht(chibi.price_cash)}
+        <div className="space-y-2 pt-1.5 border-t border-slate-800/80">
+          <div className="flex items-center justify-between gap-1">
+            {inStock && chibi.price_cash ? (
+              <span className="font-display text-sm font-extrabold text-cyan-300">
+                {formatPoints(chibi.price_cash)}
+              </span>
+            ) : (
+              <span className="text-[11px] font-medium text-slate-400">
+                {inStock ? 'สอบถามราคา' : 'สินค้าหมด'}
+              </span>
+            )}
+            <span
+              className={`text-[10px] font-semibold ${
+                inStock ? 'text-emerald-300' : 'text-slate-500'
+              }`}
+            >
+              เหลือ {stockCount} ชิ้น
             </span>
-          ) : (
-            <span className="text-[11px] font-medium text-slate-400">
-              {inStock ? 'สอบถามราคา' : 'สินค้าหมด'}
-            </span>
-          )}
-          {inStock && chibi.installment_text && (
-            <span className="truncate max-w-[90px] rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-              ผ่อนได้
-            </span>
+          </div>
+
+          {canInstantBuy && (
+            <div className="flex items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 py-1.5 font-display text-[11px] font-extrabold text-slate-950 shadow-sm shadow-emerald-500/20 group-hover:brightness-110 transition">
+              <ShoppingCart className="h-3.5 w-3.5" />
+              ซื้อทันที
+            </div>
           )}
         </div>
       </div>

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { db, getSetting, setSetting } from './db.js';
 
 const CDRAGON_COMPANIONS_URL =
@@ -324,4 +325,290 @@ export function generateSheetTemplateCsv() {
     );
   }
   return '\uFEFF' + lines.join('\r\n');
+}
+
+// ========================
+// OCR FUZZY MATCHING & JSON STOCK IMPORT (NEVER STORES CREDENTIALS)
+// ========================
+
+function stripChibiPrefix(str = '') {
+  return String(str)
+    .toLowerCase()
+    .replace(/^ch[il1b]{1,4}\s+/i, '')
+    .replace(/^chibi\s*/i, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function compactAlphaNum(str = '') {
+  return stripChibiPrefix(str).replace(/\s+/g, '');
+}
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  let prev = new Array(n + 1);
+  let curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n];
+}
+
+function levSim(a, b) {
+  const maxLen = Math.max(a.length, b.length);
+  if (!maxLen) return 0;
+  return 1 - levenshtein(a, b) / maxLen;
+}
+
+function orderedSubseqRatio(shortStr, longStr) {
+  if (!shortStr.length || !longStr.length) return 0;
+  let i = 0;
+  for (let j = 0; j < longStr.length && i < shortStr.length; j++) {
+    if (shortStr[i] === longStr[j]) i++;
+  }
+  return i / shortStr.length;
+}
+
+export function fuzzyMatchTftChibi(rawReward, candidates) {
+  const rawClean = stripChibiPrefix(rawReward);
+  const rawCompact = compactAlphaNum(rawReward);
+  if (!rawCompact || rawCompact.length < 3) return null;
+
+  const rawWords = rawClean.split(' ').filter(Boolean);
+  const rawLast = rawWords[rawWords.length - 1] || '';
+
+  let best = null;
+  for (const c of candidates) {
+    if (c.compact === rawCompact) {
+      return { chibi: c, score: 1.0 };
+    }
+
+    const simCompact = levSim(rawCompact, c.compact);
+    const shorter = rawCompact.length <= c.compact.length ? rawCompact : c.compact;
+    const longer = rawCompact.length <= c.compact.length ? c.compact : rawCompact;
+    const subseq = orderedSubseqRatio(shorter, longer);
+    const lastSim = rawLast && c.lastWord ? levSim(rawLast, c.lastWord) : 0;
+
+    // Weighted score tuned for OCR-dropped letters (e.g. "CHB FRECAT INA" -> "Chibi Forecast Janna")
+    const score = simCompact * 0.52 + subseq * 0.28 + lastSim * 0.2;
+    if (!best || score > best.score) {
+      best = { chibi: c, score };
+    }
+  }
+
+  return best && best.score >= 0.56 ? best : null;
+}
+
+export function recalculateTftStockCounts() {
+  const now = new Date().toISOString();
+  db.prepare('UPDATE tft_chibis SET in_stock = 0, stock_count = 0').run();
+  const counts = db
+    .prepare("SELECT chibi_id, COUNT(*) as c FROM tft_stock_items WHERE status = 'available' GROUP BY chibi_id")
+    .all();
+  const upd = db.prepare('UPDATE tft_chibis SET in_stock = 1, stock_count = ?, updated_at = ? WHERE id = ?');
+  for (const row of counts) {
+    upd.run(row.c, now, row.chibi_id);
+  }
+  return counts.length;
+}
+
+export function clearAllTftStock(chibiId = null) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    let deleted = 0;
+    if (chibiId) {
+      const info = db
+        .prepare("DELETE FROM tft_stock_items WHERE chibi_id = ? AND status = 'available'")
+        .run(chibiId);
+      deleted = Number(info.changes || 0);
+    } else {
+      const info = db
+        .prepare("DELETE FROM tft_stock_items WHERE status = 'available'")
+        .run();
+      deleted = Number(info.changes || 0);
+    }
+    recalculateTftStockCounts();
+    db.exec('COMMIT');
+    return { deleted };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+/**
+ * Imports TFT auto-delivery stock items from an array of account/reward objects.
+ * Expected format: { line: "id:password:reward", id, password, reward, ... }
+ * Only stores `delivery_line` ("id:password:reward") in `tft_stock_items` (never exposed publicly;
+ * delivered exclusively to the buyer after purchase).
+ */
+export function importTftStockFromJson(entries = [], { mode = 'add', default_price = null } = {}) {
+  if (!Array.isArray(entries)) {
+    throw new Error('ไฟล์ JSON ต้องเป็นรูปแบบ Array ([ ... ])');
+  }
+
+  const dbRows = db.prepare('SELECT id, name FROM tft_chibis').all();
+  if (!dbRows.length) {
+    throw new Error('ยังไม่มีรายชื่อ TFT Mythic Chibi ในระบบ กรุณากดซิงค์ข้อมูลจาก Riot ก่อน');
+  }
+
+  const candidates = dbRows.map((r) => {
+    const clean = stripChibiPrefix(r.name);
+    const words = clean.split(' ').filter(Boolean);
+    return {
+      id: r.id,
+      name: r.name,
+      compact: clean.replace(/\s+/g, ''),
+      lastWord: words[words.length - 1] || '',
+    };
+  });
+
+  const parsedItems = [];
+  const matchLog = new Map(); // rawReward -> { raw, matched_name, score, count }
+  const unmatched = [];
+  let invalidLineCount = 0;
+
+  for (const item of entries) {
+    let rawId = '';
+    let rawPassword = '';
+    let rawReward = '';
+
+    if (typeof item === 'string') {
+      const parts = item.trim().split(':');
+      if (parts.length >= 3) {
+        rawId = parts[0].trim();
+        rawPassword = parts[1].trim();
+        rawReward = parts.slice(2).join(':').trim();
+      } else {
+        rawReward = item.trim();
+      }
+    } else if (item && typeof item === 'object') {
+      rawId = String(item.id || '').trim();
+      rawPassword = String(item.password || '').trim();
+      rawReward = String(item.reward || item.chibi || item.name || '').trim();
+
+      if ((!rawId || !rawPassword || !rawReward) && typeof item.line === 'string') {
+        const parts = item.line.trim().split(':');
+        if (parts.length >= 3) {
+          if (!rawId) rawId = parts[0].trim();
+          if (!rawPassword) rawPassword = parts[1].trim();
+          if (!rawReward) rawReward = parts.slice(2).join(':').trim();
+        }
+      }
+    }
+
+    if (!rawReward) continue;
+
+    const hit = fuzzyMatchTftChibi(rawReward, candidates);
+    if (!hit) {
+      unmatched.push(rawReward);
+      continue;
+    }
+
+    if (!rawId || !rawPassword) {
+      invalidLineCount++;
+      continue;
+    }
+
+    const deliveryLine = `${rawId}:${rawPassword}:${hit.chibi.name}`;
+    const dedupeKey = crypto
+      .createHash('sha256')
+      .update(`${rawId.toLowerCase()}:${rawPassword}`)
+      .digest('hex');
+
+    parsedItems.push({
+      chibi_id: hit.chibi.id,
+      chibi_name: hit.chibi.name,
+      delivery_line: deliveryLine,
+      dedupe_key: dedupeKey,
+    });
+
+    const prev = matchLog.get(rawReward);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      matchLog.set(rawReward, {
+        raw: rawReward,
+        matched_name: hit.chibi.name,
+        score: Math.round(hit.score * 100),
+        count: 1,
+      });
+    }
+  }
+
+  const now = new Date().toISOString();
+  const parsedPrice =
+    default_price !== null && default_price !== '' && Number.isFinite(Number(default_price))
+      ? Math.max(100, Math.round(Number(default_price)))
+      : 100;
+
+  let addedEntries = 0;
+  let duplicateSkipped = 0;
+  const touchedChibiIds = new Set();
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (mode === 'replace') {
+      db.prepare("DELETE FROM tft_stock_items WHERE status = 'available'").run();
+    }
+
+    const insertStock = db.prepare(`
+      INSERT OR IGNORE INTO tft_stock_items (chibi_id, delivery_line, dedupe_key, status, created_at)
+      VALUES (?, ?, ?, 'available', ?)
+    `);
+
+    for (const p of parsedItems) {
+      const info = insertStock.run(p.chibi_id, p.delivery_line, p.dedupe_key, now);
+      if (Number(info.changes || 0) > 0) {
+        addedEntries++;
+        touchedChibiIds.add(p.chibi_id);
+      } else {
+        duplicateSkipped++;
+      }
+    }
+
+    if (touchedChibiIds.size > 0) {
+      const setPriceStmt = db.prepare(
+        'UPDATE tft_chibis SET price_cash = CASE WHEN price_cash IS NULL OR price_cash < 100 THEN ? ELSE price_cash END, updated_at = ? WHERE id = ?'
+      );
+      for (const chibiId of touchedChibiIds) {
+        setPriceStmt.run(parsedPrice, now, chibiId);
+      }
+    }
+
+    recalculateTftStockCounts();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const inStockUnique = db
+    .prepare('SELECT COUNT(*) as c FROM tft_chibis WHERE in_stock = 1')
+    .get().c;
+
+  setSetting('tft_last_sheet_sync', now);
+
+  return {
+    total_entries: entries.length,
+    matched_entries: parsedItems.length,
+    added_entries: addedEntries,
+    duplicate_skipped: duplicateSkipped,
+    invalid_line_count: invalidLineCount,
+    unique_chibis_in_stock: inStockUnique,
+    matched_details: [...matchLog.values()],
+    unmatched,
+    synced_at: now,
+  };
 }

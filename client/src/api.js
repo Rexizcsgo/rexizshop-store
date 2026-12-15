@@ -1,4 +1,5 @@
 const TOKEN_KEY = 'rexizshop_admin_token';
+const USER_TOKEN_KEY = 'rexizshop_user_token';
 
 export function getAdminToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -9,10 +10,22 @@ export function setAdminToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export function getUserToken() {
+  return localStorage.getItem(USER_TOKEN_KEY) || '';
+}
+
+export function setUserToken(token) {
+  if (token) localStorage.setItem(USER_TOKEN_KEY, token);
+  else localStorage.removeItem(USER_TOKEN_KEY);
+}
+
 async function request(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (options.auth) {
-    const token = getAdminToken();
+    const token = getAdminToken() || getUserToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } else if (options.userAuth) {
+    const token = getUserToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
   if (options.json !== undefined) {
@@ -48,6 +61,27 @@ export const api = {
     if (q) qs.set('q', q);
     return request(`/api/tft/chibis${qs.toString() ? `?${qs}` : ''}`);
   },
+  getPosts: (type = '') =>
+    request(`/api/posts${type ? `?type=${encodeURIComponent(type)}` : ''}`),
+
+  // Customer Auth & Wallet
+  userRegister: (username, email, password, turnstile_token = '') =>
+    request('/api/auth/register', { method: 'POST', json: { username, email, password, turnstile_token } }),
+  userLogin: (username, password, turnstile_token = '') =>
+    request('/api/auth/login', { method: 'POST', json: { username, password, turnstile_token } }),
+  userForgotPassword: (email, turnstile_token = '') =>
+    request('/api/auth/forgot-password', { method: 'POST', json: { email, turnstile_token } }),
+  userResetPassword: (email, otp, new_password) =>
+    request('/api/auth/reset-password', { method: 'POST', json: { email, otp, new_password } }),
+  userMe: () => request('/api/auth/me', { userAuth: true }),
+  userUpdateProfile: (email) =>
+    request('/api/auth/profile', { method: 'PUT', userAuth: true, json: { email } }),
+  userChangePassword: (current_password, new_password) =>
+    request('/api/auth/change-password', {
+      method: 'POST',
+      userAuth: true,
+      json: { current_password, new_password },
+    }),
 
   // Admin Auth
   adminLogin: (password, turnstile_token = '') =>
@@ -97,8 +131,22 @@ export const api = {
     for (const f of fileList || []) fd.append('files', f);
     return request('/api/admin/listings/bulk-import', { method: 'POST', auth: true, body: fd });
   },
+  syncListingsStatusJson: (raw_json) =>
+    request('/api/admin/listings/sync-status', { method: 'POST', auth: true, json: { raw_json } }),
+  getAdminUsers: () => request('/api/admin/users', { auth: true }),
+  getAdminUserDetails: (userId) => request(`/api/admin/users/${userId}/details`, { auth: true }),
+  updateAdminUser: (userId, payload) =>
+    request(`/api/admin/users/${userId}`, { method: 'PATCH', auth: true, json: payload }),
+  updateUserRole: (userId, role) =>
+    request(`/api/admin/users/${userId}/role`, { method: 'PATCH', auth: true, json: { role } }),
+  adjustUserPoints: (userId, delta, note = '') =>
+    request(`/api/admin/users/${userId}/points`, { method: 'POST', auth: true, json: { delta, note } }),
 
-  // Admin TFT Sync
+  // Customer TFT Instant Purchase
+  buyTftChibi: (chibi_id) =>
+    request('/api/tft/buy', { method: 'POST', userAuth: true, json: { chibi_id } }),
+
+  // Admin TFT Sync & Stock/Price Manager
   syncRiotChibis: () => request('/api/admin/tft/sync-riot', { method: 'POST', auth: true }),
   syncGoogleSheet: (csv_url) =>
     request('/api/admin/tft/sync-sheet', {
@@ -106,6 +154,58 @@ export const api = {
       auth: true,
       json: csv_url ? { csv_url } : {},
     }),
+  importTftJson: ({ raw_json, mode = 'add', default_price = null }) =>
+    request('/api/admin/tft/import-json', {
+      method: 'POST',
+      auth: true,
+      json: { raw_json, mode, default_price },
+    }),
+  getAdminTftChibis: () => request('/api/admin/tft/chibis', { auth: true }),
+  updateAdminTftChibi: (id, payload) =>
+    request(`/api/admin/tft/chibis/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      auth: true,
+      json: payload,
+    }),
+  bulkUpdateTftPrices: (payload) =>
+    request('/api/admin/tft/chibis/bulk-price', {
+      method: 'POST',
+      auth: true,
+      json: payload,
+    }),
+  clearTftStock: (chibiId = '') =>
+    request(
+      `/api/admin/tft/stock${chibiId ? `?chibi_id=${encodeURIComponent(chibiId)}` : ''}`,
+      { method: 'DELETE', auth: true }
+    ),
+
+  // Admin Posts (Events & Articles)
+  getAdminPosts: () => request('/api/admin/posts', { auth: true }),
+  createPost: (payload) =>
+    request('/api/admin/posts', { method: 'POST', auth: true, json: payload }),
+  updatePost: (id, payload) =>
+    request(`/api/admin/posts/${id}`, { method: 'PUT', auth: true, json: payload }),
+  deletePost: (id) =>
+    request(`/api/admin/posts/${id}`, { method: 'DELETE', auth: true }),
+
+  // Admin Sales & Profit Dashboard
+  getAdminDashboard: (month = '', date = '') => {
+    const qs = new URLSearchParams();
+    if (month) qs.set('month', month);
+    if (date) qs.set('date', date);
+    const s = qs.toString();
+    return request(`/api/admin/dashboard${s ? `?${s}` : ''}`, {
+      auth: true,
+    });
+  },
+  createSaleRecord: (payload) =>
+    request('/api/admin/sales', { method: 'POST', auth: true, json: payload }),
+  deleteSaleRecord: (id) =>
+    request(`/api/admin/sales/${id}`, { method: 'DELETE', auth: true }),
+  createMonthlyExpense: (payload) =>
+    request('/api/admin/expenses', { method: 'POST', auth: true, json: payload }),
+  deleteMonthlyExpense: (id) =>
+    request(`/api/admin/expenses/${id}`, { method: 'DELETE', auth: true }),
   downloadTftTemplate: async () => {
     const token = getAdminToken();
     const res = await fetch('/api/admin/tft/template.csv', {
@@ -122,9 +222,40 @@ export function formatBaht(value) {
   return `฿${num.toLocaleString('th-TH')}`;
 }
 
+export function formatPoints(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '0 พอยต์';
+  return `${num.toLocaleString('th-TH')} พอยต์`;
+}
+
 export function isInstallmentAllowed(listing, minInstallmentPrice = 3000) {
   if (!listing) return false;
   if (listing.allow_installment === true) return true;
   if (listing.allow_installment === false) return false;
   return Number(listing.price_cash || 0) >= Number(minInstallmentPrice || 0);
+}
+
+export function getYoutubeEmbedUrl(rawUrl = '') {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    let videoId = '';
+    if (host === 'youtu.be') {
+      videoId = u.pathname.replace(/^\/+/, '').split('/')[0];
+    } else if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (u.pathname === '/watch') {
+        videoId = u.searchParams.get('v') || '';
+      } else if (u.pathname.startsWith('/embed/') || u.pathname.startsWith('/shorts/')) {
+        videoId = u.pathname.split('/')[2] || '';
+      }
+    }
+    if (/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+      return `https://www.youtube-nocookie.com/embed/${videoId}`;
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return '';
 }

@@ -1,0 +1,710 @@
+import { useEffect, useState, useCallback } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import {
+  LayoutGrid,
+  ReceiptText,
+  Wallet,
+  Clock,
+  Settings,
+  ShieldCheck,
+  ArrowLeft,
+  QrCode,
+  Gift,
+  Plus,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  Lock,
+  Mail,
+  LogOut,
+  Copy,
+  Check,
+} from 'lucide-react';
+import { api, getUserToken, setUserToken } from '../api.js';
+import Navbar from '../components/Navbar.jsx';
+import AuthModal from '../components/AuthModal.jsx';
+
+const PRESET_AMOUNTS = [50, 100, 200, 500, 1000, 2000];
+
+export default function AccountPage({ section = 'overview' }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const [settings, setSettings] = useState(null);
+  const [user, setUser] = useState(null);
+  const [transactions, setTransactions] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  // Top-up UI state
+  const [amount, setAmount] = useState(100);
+  const [customAmount, setCustomAmount] = useState('');
+  const [method, setMethod] = useState('slip'); // slip | truemoney
+  const [voucherUrl, setVoucherUrl] = useState('');
+
+  // Account settings state
+  const [emailInput, setEmailInput] = useState('');
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [statusMsg, setStatusMsg] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [copiedOrderId, setCopiedOrderId] = useState(null);
+
+  const loadSession = useCallback(async () => {
+    if (!getUserToken()) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+    try {
+      const data = await api.userMe();
+      setUser(data.user || null);
+      setEmailInput(data.user?.email || '');
+      setTransactions(data.transactions || []);
+      setOrders(data.orders || []);
+    } catch {
+      setUserToken('');
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    api.getPublicSettings().then(setSettings).catch(() => {});
+    loadSession();
+  }, [loadSession]);
+
+  useEffect(() => {
+    setStatusMsg(null);
+  }, [location.pathname]);
+
+  const handleLogout = () => {
+    setUserToken('');
+    setUser(null);
+    navigate('/');
+  };
+
+  const handleSaveEmail = async (e) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    setSaving(true);
+    try {
+      const res = await api.userUpdateProfile(emailInput.trim());
+      setUser(res.user);
+      setStatusMsg({ type: 'ok', text: 'บันทึกอีเมลเรียบร้อยแล้ว' });
+    } catch (err) {
+      setStatusMsg({ type: 'err', text: err.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleChangePw = async (e) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    setSaving(true);
+    try {
+      const res = await api.userChangePassword(curPw, newPw);
+      setCurPw('');
+      setNewPw('');
+      setStatusMsg({ type: 'ok', text: res.message || 'เปลี่ยนรหัสผ่านสำเร็จ' });
+    } catch (err) {
+      setStatusMsg({ type: 'err', text: err.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const navLinks = [
+    { id: 'overview', to: '/account', label: 'ภาพรวม', icon: LayoutGrid },
+    { id: 'history', to: '/account/history', label: 'ประวัติคำสั่งซื้อ', icon: ReceiptText },
+    { id: 'topup', to: '/account/topup', label: 'กระเป๋าเงิน / เติมเงิน', icon: Wallet },
+    { id: 'topup_history', to: '/account/topup-history', label: 'ประวัติการเติมเงิน', icon: Clock },
+    { id: 'settings', to: '/account/settings', label: 'ตั้งค่า', icon: Settings },
+  ];
+
+  const displayAmount = customAmount ? Math.max(0, parseInt(customAmount, 10) || 0) : amount;
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <Navbar
+        shopName={settings?.shop_name || 'REXIZSHOP'}
+        activeTab=""
+        onTabChange={() => navigate('/')}
+        user={user}
+        onOpenAuth={() => setAuthOpen(true)}
+        onLogoutUser={handleLogout}
+      />
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-3 sm:px-6 py-6">
+        {loading ? (
+          <div className="flex items-center justify-center py-24">
+            <Loader2 className="h-7 w-7 animate-spin text-cyan-400" />
+          </div>
+        ) : !user ? (
+          <div className="mx-auto max-w-md rounded-2xl border border-slate-800 bg-[#0d1424] p-8 text-center space-y-4">
+            <Wallet className="mx-auto h-10 w-10 text-cyan-400" />
+            <h1 className="font-display text-xl font-bold text-white">กรุณาเข้าสู่ระบบสมาชิก</h1>
+            <p className="text-xs text-slate-400">
+              เข้าสู่ระบบเพื่อดูยอดพอยต์ เติมเงิน และเช็กประวัติคำสั่งซื้อของคุณ
+            </p>
+            <button
+              type="button"
+              onClick={() => setAuthOpen(true)}
+              className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-6 py-2.5 font-display text-sm font-bold text-white shadow hover:brightness-110"
+            >
+              เข้าสู่ระบบ / สมัครสมาชิก
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* ==================== LEFT SIDEBAR ==================== */}
+            <aside className="lg:col-span-4 xl:col-span-3 space-y-4">
+              {/* Profile & Balance Card */}
+              <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4 space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-500/25 to-blue-600/25 border border-cyan-500/40 font-display text-base font-extrabold uppercase text-cyan-300">
+                    {user.username?.[0] || 'U'}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate font-display text-sm font-bold text-white">
+                        {user.username}
+                      </span>
+                      {user.role === 'admin' && (
+                        <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 border border-amber-400/40">
+                          ADMIN
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-400">
+                      {user.email || 'ยังไม่ได้ผูกอีเมล'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#080c14] p-3">
+                  <div>
+                    <div className="text-[11px] text-slate-400">พอยต์คงเหลือ</div>
+                    <div className="font-display text-lg font-extrabold text-white">
+                      {Number(user.points || 0).toLocaleString('th-TH')}{' '}
+                      <span className="text-xs font-bold text-cyan-300">พอยต์</span>
+                    </div>
+                  </div>
+                  <Link
+                    to="/account/topup"
+                    className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-3 py-2 text-xs font-bold text-white shadow hover:brightness-110"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> เติมพอยต์
+                  </Link>
+                </div>
+              </div>
+
+              {/* Navigation Menu Card */}
+              <nav className="rounded-2xl border border-slate-800 bg-[#0d1424] p-2 space-y-1">
+                {navLinks.map((item) => {
+                  const Icon = item.icon;
+                  const active = section === item.id;
+                  return (
+                    <Link
+                      key={item.id}
+                      to={item.to}
+                      className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition ${
+                        active
+                          ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/35'
+                          : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      <Icon className={`h-4 w-4 ${active ? 'text-cyan-400' : 'text-slate-400'}`} />
+                      {item.label}
+                    </Link>
+                  );
+                })}
+
+                {user.role === 'admin' && (
+                  <Link
+                    to="/admin"
+                    className="flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-500/15 border border-transparent transition"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    ระบบหลังบ้าน (Admin)
+                  </Link>
+                )}
+
+                <div className="my-1 border-t border-slate-800" />
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-400 hover:bg-rose-500/10 transition"
+                >
+                  <LogOut className="h-4 w-4" />
+                  ออกจากระบบ
+                </button>
+              </nav>
+            </aside>
+
+            {/* ==================== RIGHT MAIN CONTENT ==================== */}
+            <section className="lg:col-span-8 xl:col-span-9 space-y-5">
+              {/* OVERVIEW (/account) */}
+              {section === 'overview' && (
+                <div className="space-y-4">
+                  <h1 className="font-display text-2xl font-extrabold text-white">ภาพรวมบัญชี</h1>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4">
+                      <div className="text-xs text-slate-400">ยอดพอยต์คงเหลือ</div>
+                      <div className="mt-1 font-display text-2xl font-extrabold text-amber-300">
+                        {Number(user.points || 0).toLocaleString('th-TH')}{' '}
+                        <span className="text-sm font-bold">พอยต์</span>
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4">
+                      <div className="text-xs text-slate-400">คำสั่งซื้อทั้งหมด</div>
+                      <div className="mt-1 font-display text-2xl font-extrabold text-white">
+                        {orders.length} รายการ
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4">
+                      <div className="text-xs text-slate-400">ประวัติการเติมเงิน</div>
+                      <div className="mt-1 font-display text-2xl font-extrabold text-cyan-300">
+                        {transactions.length} ครั้ง
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TOP-UP (/account/topup) */}
+              {section === 'topup' && (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-3">
+                    <Link
+                      to="/"
+                      className="rounded-xl border border-slate-800 bg-slate-900 p-2 text-slate-400 hover:text-white"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </Link>
+                    <h1 className="font-display text-2xl font-extrabold text-white">
+                      เติมพอยต์เข้ากระเป๋า
+                    </h1>
+                  </div>
+
+                  {/* Step 1: Amount */}
+                  <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-5 space-y-4">
+                    <div className="text-xs font-semibold text-slate-400">1. จำนวนพอยต์ที่ต้องการเติม</div>
+                    <div className="font-display text-3xl sm:text-4xl font-extrabold text-white">
+                      {displayAmount.toLocaleString('th-TH')}{' '}
+                      <span className="text-lg font-bold text-cyan-300">พอยต์</span>
+                    </div>
+
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                      {PRESET_AMOUNTS.map((val) => {
+                        const active = !customAmount && amount === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => {
+                              setAmount(val);
+                              setCustomAmount('');
+                            }}
+                            className={`rounded-xl border py-2.5 font-display text-xs sm:text-sm font-bold transition ${
+                              active
+                                ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300 shadow-sm shadow-cyan-500/20'
+                                : 'border-slate-800 bg-[#080c14] text-slate-300 hover:border-slate-700 hover:text-white'
+                            }`}
+                          >
+                            {val.toLocaleString('th-TH')} P
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-cyan-400">
+                        P
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        value={customAmount}
+                        onChange={(e) => setCustomAmount(e.target.value)}
+                        placeholder="หรือระบุจำนวนพอยต์เอง"
+                        className="w-full rounded-xl border border-slate-800 bg-[#080c14] py-2.5 pl-9 pr-4 text-sm text-white placeholder-slate-500 outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Step 2: Payment Method */}
+                  <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-5 space-y-4">
+                    <div className="text-xs font-semibold text-slate-400">2. ช่องทางชำระเงิน</div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setMethod('slip')}
+                        className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left transition ${
+                          method === 'slip'
+                            ? 'border-cyan-400 bg-cyan-500/10'
+                            : 'border-slate-800 bg-[#080c14] hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                            <QrCode className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-display text-sm font-bold text-white">
+                              โอนเงิน / สลิปธนาคาร
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              พร้อมเพย์ 0% • อัปโหลดสลิปตรวจสอบอัตโนมัติ
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`h-4 w-4 shrink-0 rounded-full border-2 ${
+                            method === 'slip' ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
+                          }`}
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMethod('truemoney')}
+                        className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left transition ${
+                          method === 'truemoney'
+                            ? 'border-amber-400 bg-amber-500/10'
+                            : 'border-slate-800 bg-[#080c14] hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            <Gift className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-display text-sm font-bold text-white">
+                              TrueMoney ซองอั่งเปา
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              วางลิงก์ซองอั่งเปารับพอยต์อัตโนมัติ
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`h-4 w-4 shrink-0 rounded-full border-2 ${
+                            method === 'truemoney'
+                              ? 'border-amber-400 bg-amber-400'
+                              : 'border-slate-600'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Method Action Preview (Ready for Slip API / TrueMoney API hookup) */}
+                    {method === 'truemoney' ? (
+                      <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-4 space-y-3">
+                        <label className="block text-xs font-semibold text-amber-200">
+                          ลิงก์ซองอั่งเปา TrueMoney
+                        </label>
+                        <input
+                          type="url"
+                          value={voucherUrl}
+                          onChange={(e) => setVoucherUrl(e.target.value)}
+                          placeholder="https://gift.truemoney.com/campaign/?v=..."
+                          className="w-full rounded-xl border border-slate-700 bg-[#080c14] px-3.5 py-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                        />
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-amber-200/80">
+                          <span>ระบบรับซองอั่งเปาอัตโนมัติกำลังเชื่อมต่อ API — เปิดใช้งานเร็วๆ นี้</span>
+                          <button
+                            type="button"
+                            disabled
+                            className="shrink-0 cursor-not-allowed rounded-xl bg-slate-800 px-4 py-2 font-bold text-slate-500"
+                          >
+                            ยืนยันซองอั่งเปา
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-cyan-100">
+                        <div>
+                          <div className="font-bold text-cyan-300">
+                            ระบบตรวจสอบสลิปธนาคารอัตโนมัติ (PromptPay)
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            กำลังเชื่อมต่อ Slip Verification API — เมื่อเปิดใช้งานแล้วเงินเข้ากระเป๋าทันทีหลังอัปโหลดสลิป
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled
+                          className="shrink-0 cursor-not-allowed rounded-xl bg-slate-800 px-4 py-2 font-bold text-slate-500"
+                        >
+                          อัปโหลดสลิป (เร็วๆ นี้)
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 text-[11px] text-amber-200/90 space-y-1">
+                      <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        พอยต์เข้ากระเป๋าทันทีหลังทำรายการสำเร็จ
+                      </div>
+                      <div className="text-slate-400">
+                        * หมายเหตุ (ToS): พอยต์เป็นเครดิตสำหรับใช้แลกซื้อสินค้าภายในเว็บไซต์ REXIZSHOP เท่านั้น ไม่สามารถแลกเปลี่ยน โอนออก หรือขอคืนเป็นเงินสดได้
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PURCHASE HISTORY (/account/history) */}
+              {section === 'history' && (
+                <div className="space-y-4">
+                  <div>
+                    <h1 className="font-display text-2xl font-extrabold text-white">
+                      ประวัติการสั่งซื้อ
+                    </h1>
+                    <p className="mt-1 text-xs text-slate-400">
+                      ดูสถานะคำสั่งซื้อและข้อมูลไอดีที่สั่งซื้อทั้งหมดได้จากที่นี่
+                    </p>
+                  </div>
+
+                  {orders.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-800 bg-[#0d1424] py-16 px-4 text-center space-y-3">
+                      <ReceiptText className="mx-auto h-10 w-10 text-slate-600" />
+                      <div className="font-display text-base font-bold text-white">
+                        ยังไม่มีคำสั่งซื้อ
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        เลือกไอดีหรือเกมที่อยากซื้อ แล้วรายการจะขึ้นมาแสดงที่นี่
+                      </p>
+                      <Link
+                        to="/"
+                        className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 font-display text-xs font-bold text-white shadow hover:brightness-110"
+                      >
+                        ไปเลือกเกม
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {orders.map((ord) => (
+                        <div
+                          key={ord.id}
+                          className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-display text-sm font-bold text-white">
+                              {ord.item_code ? `[${ord.item_code}] ` : ''}
+                              {ord.item_title}
+                            </span>
+                            <span className="font-display text-sm font-bold text-amber-300">
+                              -{Number(ord.price_points || 0).toLocaleString('th-TH')} พอยต์
+                            </span>
+                          </div>
+                          {ord.delivery_note && (
+                            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#080c14] px-3 py-2 border border-cyan-500/30">
+                              <code className="break-all font-mono text-xs text-cyan-200 select-all">
+                                {ord.delivery_note}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(ord.delivery_note);
+                                    setCopiedOrderId(ord.id);
+                                    setTimeout(() => setCopiedOrderId(null), 2000);
+                                  } catch {
+                                    // ignore
+                                  }
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-500/40 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/30"
+                              >
+                                {copiedOrderId === ord.id ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 text-emerald-300" />
+                                    คัดลอกแล้ว
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3.5 w-3.5" />
+                                    คัดลอก
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+                          <div className="text-[11px] text-slate-500">
+                            {new Date(ord.created_at).toLocaleString('th-TH')} • {ord.status}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TOP-UP HISTORY (/account/topup-history) */}
+              {section === 'topup_history' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h1 className="font-display text-2xl font-extrabold text-white">
+                        ประวัติการเติมเงิน
+                      </h1>
+                      <p className="mt-1 text-xs text-slate-400">
+                        รายการเติมพอยต์และการปรับยอดทั้งหมดในบัญชีของคุณ
+                      </p>
+                    </div>
+                    <Link
+                      to="/account/topup"
+                      className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/20 border border-cyan-500/40 px-3.5 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/30"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> เติมพอยต์
+                    </Link>
+                  </div>
+
+                  {transactions.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-800 bg-[#0d1424] py-16 px-4 text-center space-y-3">
+                      <Clock className="mx-auto h-10 w-10 text-slate-600" />
+                      <div className="font-display text-base font-bold text-white">
+                        ยังไม่มีประวัติการเติมเงิน
+                      </div>
+                      <Link
+                        to="/account/topup"
+                        className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 font-display text-xs font-bold text-white shadow hover:brightness-110"
+                      >
+                        ไปหน้าเติมเงิน
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {transactions.map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="flex items-center justify-between rounded-2xl border border-slate-800 bg-[#0d1424] px-4 py-3.5"
+                        >
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {tx.note || tx.method}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {new Date(tx.created_at).toLocaleString('th-TH')}
+                              {tx.trans_ref ? ` • Ref: ${tx.trans_ref}` : ''}
+                            </div>
+                          </div>
+                          <span
+                            className={`font-display text-base font-extrabold ${
+                              tx.points_delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {tx.points_delta >= 0 ? '+' : '-'}
+                            {Math.abs(Number(tx.points_delta || 0)).toLocaleString('th-TH')} พอยต์
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ACCOUNT SETTINGS (/account/settings) */}
+              {section === 'settings' && (
+                <div className="space-y-5">
+                  <h1 className="font-display text-2xl font-extrabold text-white">ตั้งค่าบัญชี</h1>
+
+                  {statusMsg && (
+                    <div
+                      className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-xs font-semibold ${
+                        statusMsg.type === 'err'
+                          ? 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+                          : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      }`}
+                    >
+                      {statusMsg.type === 'err' ? (
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      )}
+                      {statusMsg.text}
+                    </div>
+                  )}
+
+                  <form
+                    noValidate
+                    onSubmit={handleSaveEmail}
+                    className="rounded-2xl border border-slate-800 bg-[#0d1424] p-5 space-y-3.5"
+                  >
+                    <h2 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                      <Mail className="h-4 w-4 text-cyan-400" />
+                      อีเมลสำหรับกู้คืนบัญชี (OTP)
+                    </h2>
+                    <input
+                      type="email"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="example@gmail.com"
+                      className="w-full rounded-xl border border-slate-700 bg-[#080c14] px-3.5 py-2.5 text-sm text-white outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded-xl bg-cyan-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                    >
+                      บันทึกอีเมล
+                    </button>
+                  </form>
+
+                  <form
+                    noValidate
+                    onSubmit={handleChangePw}
+                    className="rounded-2xl border border-slate-800 bg-[#0d1424] p-5 space-y-3.5"
+                  >
+                    <h2 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                      <Lock className="h-4 w-4 text-amber-400" />
+                      เปลี่ยนรหัสผ่าน
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="password"
+                        value={curPw}
+                        onChange={(e) => setCurPw(e.target.value)}
+                        placeholder="รหัสผ่านเดิม"
+                        className="rounded-xl border border-slate-700 bg-[#080c14] px-3.5 py-2.5 text-sm text-white outline-none focus:border-cyan-400"
+                      />
+                      <input
+                        type="password"
+                        value={newPw}
+                        onChange={(e) => setNewPw(e.target.value)}
+                        placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)"
+                        className="rounded-xl border border-slate-700 bg-[#080c14] px-3.5 py-2.5 text-sm text-white outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded-xl border border-amber-400/40 bg-amber-400/15 px-5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400/25 disabled:opacity-50"
+                    >
+                      อัปเดตรหัสผ่าน
+                    </button>
+                  </form>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </main>
+
+      <AuthModal
+        open={authOpen}
+        turnstileSiteKey={settings?.turnstile_site_key || ''}
+        onClose={() => setAuthOpen(false)}
+        onAuthed={(u) => {
+          setUser(u);
+          loadSession();
+        }}
+      />
+    </div>
+  );
+}
