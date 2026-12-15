@@ -7,9 +7,13 @@ import { DatabaseSync } from 'node:sqlite';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const DATA_DIR = path.resolve(
-  process.env.DATA_DIR || path.join(__dirname, 'data')
+  process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || path.join(__dirname, 'data')
 );
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+
+console.log(
+  `[DB] Using DATA_DIR=${DATA_DIR} (RAILWAY_VOLUME_MOUNT_PATH=${process.env.RAILWAY_VOLUME_MOUNT_PATH || '-'}, DATA_DIR_ENV=${process.env.DATA_DIR || '-'})`
+);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
