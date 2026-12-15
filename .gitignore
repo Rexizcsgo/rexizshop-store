@@ -1,6 +1,9 @@
 node_modules/
 client/dist/
 server/data/
+server/seed_data/*.db-shm
+server/seed_data/*.db-wal
+tft-stock-export.json
 .env
 *.log
 .DS_Store

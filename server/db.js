@@ -384,13 +384,13 @@ if (fs.existsSync(SEED_DB_PATH) && path.resolve(DB_PATH) !== path.resolve(SEED_D
     const seedUploads = path.join(SEED_DIR, 'uploads');
     const insertListing = db.prepare(`
       INSERT INTO listings (
-        game, code, title, status, price_cash,
+        game, code, title, status, price_cash, cost_price, sold_at,
         allow_installment, installment_down, installment_months, installment_monthly,
         installment_interest, installment_max_months, installment_note,
         rank_label, bind_status, description,
         images_json, counts_json, owned_items_json, search_text,
         sort_priority, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     let added = 0;
@@ -416,6 +416,7 @@ if (fs.existsSync(SEED_DB_PATH) && path.resolve(DB_PATH) !== path.resolve(SEED_D
 
       insertListing.run(
         row.game, row.code, row.title, row.status, row.price_cash,
+        Number(row.cost_price || 0), row.sold_at || '',
         row.allow_installment, row.installment_down, row.installment_months, row.installment_monthly,
         row.installment_interest, row.installment_max_months, row.installment_note || '',
         row.rank_label || '', row.bind_status || '', row.description || '',
@@ -424,6 +425,37 @@ if (fs.existsSync(SEED_DB_PATH) && path.resolve(DB_PATH) !== path.resolve(SEED_D
       );
       appliedCodes.add(upper);
       added++;
+    }
+
+    // One-time status & cost_price sync from local snapshot (2026-12-16)
+    const SYNC_FLAG = 'seed_status_sync_20261216';
+    const alreadySynced = db.prepare('SELECT value FROM settings WHERE key = ?').get(SYNC_FLAG);
+    if (!alreadySynced) {
+      const updateExisting = db.prepare(`
+        UPDATE listings
+        SET status = ?, price_cash = ?, cost_price = ?, sold_at = ?, title = ?, updated_at = ?
+        WHERE UPPER(code) = ?
+      `);
+      let updatedCount = 0;
+      for (const row of seedRows) {
+        const upper = String(row.code || '').toUpperCase();
+        if (!upper || !existingCodes.has(upper)) continue;
+        updateExisting.run(
+          row.status,
+          row.price_cash,
+          Number(row.cost_price || 0),
+          row.sold_at || '',
+          row.title,
+          row.updated_at || new Date().toISOString(),
+          upper
+        );
+        updatedCount++;
+      }
+      db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run(SYNC_FLAG, '1');
+      if (updatedCount > 0) {
+        console.log(`[Auto-Seed] Synced status/cost_price for ${updatedCount} existing listings (${SYNC_FLAG})`);
+      }
     }
 
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
