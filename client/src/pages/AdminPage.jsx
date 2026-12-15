@@ -1696,6 +1696,50 @@ export default function AdminPage() {
               </div>
             ) : dashData && (
               <>
+                {/* Member Stats Row: Total / Daily / Monthly */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="rounded-2xl border border-indigo-500/30 bg-[#0e1526] p-4 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-400">ยอดสมาชิกทั้งหมด</div>
+                      <div className="mt-1 font-display text-2xl font-extrabold text-white">
+                        {(dashData.members?.total || 0).toLocaleString('th-TH')}{' '}
+                        <span className="text-sm font-bold text-slate-400">คน</span>
+                      </div>
+                    </div>
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-indigo-400/30 bg-indigo-500/15 text-indigo-300">
+                      <Users className="h-5 w-5" />
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-cyan-500/30 bg-[#0e1526] p-4 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-400">
+                        สมาชิกใหม่วันที่ {dashData.today}
+                      </div>
+                      <div className="mt-1 font-display text-2xl font-extrabold text-cyan-300">
+                        +{(dashData.members?.today || 0).toLocaleString('th-TH')}{' '}
+                        <span className="text-sm font-bold text-slate-400">คน</span>
+                      </div>
+                    </div>
+                    <span className="rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-300">
+                      รายวัน
+                    </span>
+                  </div>
+                  <div className="rounded-2xl border border-emerald-500/30 bg-[#0e1526] p-4 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-400">
+                        สมาชิกใหม่เดือน {dashData.month}
+                      </div>
+                      <div className="mt-1 font-display text-2xl font-extrabold text-emerald-300">
+                        +{(dashData.members?.month || 0).toLocaleString('th-TH')}{' '}
+                        <span className="text-sm font-bold text-slate-400">คน</span>
+                      </div>
+                    </div>
+                    <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                      รายเดือน
+                    </span>
+                  </div>
+                </div>
+
                 {/* Top 3 Period Summary Cards: Today / Month / Total */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   {[

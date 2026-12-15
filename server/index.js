@@ -2390,10 +2390,25 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
   const monthSummary = sumPeriod('month');
   const netProfitAfterExpenses = monthSummary.profit - monthlyExpensesTotal;
 
+  // Member registration stats (total, selected day, selected month in UTC+7)
+  const allUserRows = db.prepare('SELECT created_at FROM users').all();
+  let membersToday = 0;
+  let membersMonth = 0;
+  for (const u of allUserRows) {
+    const thDate = toThDate(u.created_at);
+    if (thDate === todayStr) membersToday += 1;
+    if (thDate.startsWith(monthStr)) membersMonth += 1;
+  }
+
   res.json({
     today: todayStr,
     month: monthStr,
     tft_unit_cost: tftUnitCost,
+    members: {
+      total: allUserRows.length,
+      today: membersToday,
+      month: membersMonth,
+    },
     summary: {
       today: sumPeriod('today'),
       month: {
