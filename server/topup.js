@@ -111,9 +111,7 @@ export async function verifyBankSlipImage({
       fd.append(
         'payload',
         JSON.stringify({
-          checkCondition: {
-            checkDuplicate: true,
-          },
+          checkDuplicate: true,
         })
       );
     }
