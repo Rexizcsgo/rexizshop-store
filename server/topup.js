@@ -103,7 +103,7 @@ export async function verifyBankSlipImage({
     const secret = process.env.SLIP2GO_SECRET.trim();
     const endpoint =
       (process.env.SLIP2GO_API_URL || '').trim() ||
-      'https://api.slip2go.com/api/verify-slip/qr-image/info';
+      'https://connect.slip2go.com/api/verify-slip/qr-image/info';
 
     const fd = new FormData();
     fd.append('file', new Blob([buffer], { type: mimetype }), originalname);
@@ -128,13 +128,15 @@ export async function verifyBankSlipImage({
 
     const json = await res.json().catch(() => ({}));
     const codeStr = String(json?.code || '');
-    // Slip2Go success codes are typically "200000" or "200200" (or res.ok with data.transRef)
+    // Slip2Go success codes are "200000" (Slip found) or "200200" (Slip is valid)
+    // "200501" is duplicate slip (starts with 200, so check it explicitly first!)
+    if (codeStr === '200501' || /duplicate/i.test(String(json?.message || ''))) {
+      throw new Error('สลิปนี้ถูกใช้งานไปแล้ว (ตรวจพบซ้ำในระบบ Slip2Go)');
+    }
+    const isOkCode = !codeStr || codeStr === '200000' || codeStr === '200200';
     const data = json?.data || {};
-    if (!res.ok || (codeStr && !codeStr.startsWith('200'))) {
-      if (codeStr === '200501' || /duplicate/i.test(String(json?.message || ''))) {
-        throw new Error('สลิปนี้ถูกใช้งานไปแล้ว (ตรวจพบซ้ำในระบบ Slip2Go)');
-      }
-      throw new Error(json?.message || `ตรวจสอบสลิปไม่สำเร็จ (Slip2Go HTTP ${res.status})`);
+    if (!res.ok || !isOkCode) {
+      throw new Error(json?.message || `ตรวจสอบสลิปไม่สำเร็จ (Slip2Go code ${codeStr || res.status})`);
     }
 
     const transRef = String(data.transRef || data.referenceId || '').trim();
