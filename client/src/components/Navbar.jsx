@@ -308,7 +308,7 @@ export default function Navbar({
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/15 transition"
                         >
                           <PlusCircle className="h-4 w-4" />
-                          เติมพอยต์ (สลิป / ซอง TrueMoney)
+                          เติมพอยต์ (สลิปธนาคาร 0%)
                         </Link>
 
                         <Link

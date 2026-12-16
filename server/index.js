@@ -877,6 +877,11 @@ app.post(
 );
 
 app.post('/api/topup/truemoney', requireUser, topupLimiter, async (req, res) => {
+  if (process.env.ENABLE_TRUEMONEY_TOPUP !== 'true') {
+    return res.status(503).json({
+      error: 'ช่องทาง TrueMoney ซองอั่งเปา ปิดปรับปรุงชั่วคราว กรุณาใช้การโอนเงิน / สลิปธนาคาร (0%) แทน',
+    });
+  }
   try {
     const voucherUrl = String(req.body?.voucher_url || '').trim();
     const hash = extractTrueMoneyVoucherHash(voucherUrl);

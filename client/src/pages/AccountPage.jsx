@@ -446,33 +446,26 @@ export default function AccountPage({ section = 'overview' }) {
 
                       <button
                         type="button"
-                        onClick={() => setMethod('truemoney')}
-                        className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left transition ${
-                          method === 'truemoney'
-                            ? 'border-amber-400 bg-amber-500/10'
-                            : 'border-slate-800 bg-[#080c14] hover:border-slate-700'
-                        }`}
+                        disabled
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-[#080c14]/70 p-4 text-left opacity-55 cursor-not-allowed"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-400 border border-slate-700">
                             <Gift className="h-5 w-5" />
                           </div>
                           <div className="min-w-0">
-                            <div className="font-display text-sm font-bold text-white">
-                              TrueMoney ซองอั่งเปา
+                            <div className="flex flex-wrap items-center gap-1.5 font-display text-sm font-bold text-slate-300">
+                              <span>TrueMoney ซองอั่งเปา</span>
+                              <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                                ปิดปรับปรุงชั่วคราว
+                              </span>
                             </div>
-                            <div className="text-[11px] text-slate-400 truncate">
-                              ค่าธรรมเนียม 2.9% สูงสุด 20 พอยต์
+                            <div className="text-[11px] text-slate-500 truncate">
+                              ยังไม่เปิดให้บริการชั่วคราว • แนะนำโอนพร้อมเพย์ 0%
                             </div>
                           </div>
                         </div>
-                        <span
-                          className={`h-4 w-4 shrink-0 rounded-full border-2 ${
-                            method === 'truemoney'
-                              ? 'border-amber-400 bg-amber-400'
-                              : 'border-slate-600'
-                          }`}
-                        />
+                        <span className="h-4 w-4 shrink-0 rounded-full border-2 border-slate-700" />
                       </button>
                     </div>
 
