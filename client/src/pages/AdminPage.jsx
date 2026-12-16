@@ -227,7 +227,14 @@ export default function AdminPage() {
   const [tftStockFilter, setTftStockFilter] = useState('all'); // all | in_stock
   const [tftBulkPrice, setTftBulkPrice] = useState('');
   const [savingTftPriceId, setSavingTftPriceId] = useState(null);
+  const [savingAllTftPrices, setSavingAllTftPrices] = useState(false);
   const [savingTftBulk, setSavingTftBulk] = useState(false);
+  const [tftStockItems, setTftStockItems] = useState([]);
+  const [tftStockLoading, setTftStockLoading] = useState(false);
+  const [tftStockQuery, setTftStockQuery] = useState('');
+  const [tftStockStatusFilter, setTftStockStatusFilter] = useState('all'); // all | available | sold
+  const [tftStockChibiFilter, setTftStockChibiFilter] = useState('');
+  const [tftStockCounts, setTftStockCounts] = useState({ available: 0, sold: 0 });
   const [clearingTftStock, setClearingTftStock] = useState(false);
   const [savingTftGuide, setSavingTftGuide] = useState(false);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -1345,6 +1352,99 @@ export default function AdminPage() {
     } finally {
       setImportingTftJson(false);
     }
+  };
+
+  const loadTftStockLookup = useCallback(async (opts = {}) => {
+    setTftStockLoading(true);
+    try {
+      const res = await api.getAdminTftStock({
+        q: opts.q !== undefined ? opts.q : tftStockQuery,
+        chibi_id: opts.chibi_id !== undefined ? opts.chibi_id : tftStockChibiFilter,
+        status: opts.status !== undefined ? opts.status : tftStockStatusFilter,
+      });
+      setTftStockItems(res.items || []);
+      setTftStockCounts({
+        available: Number(res.total_available || 0),
+        sold: Number(res.total_sold || 0),
+      });
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setTftStockLoading(false);
+    }
+  }, [tftStockQuery, tftStockChibiFilter, tftStockStatusFilter]);
+
+  useEffect(() => {
+    if (authed && tab === 'tft') {
+      loadTftStockLookup();
+    }
+  }, [authed, tab, tftStockStatusFilter, tftStockChibiFilter]);
+
+  const handleSaveAllTftPrices = async () => {
+    const changed = [];
+    for (const c of tftChibisAdmin) {
+      const raw = tftPriceMap[c.id];
+      const currentStr = c.price_cash ? String(c.price_cash) : '';
+      const nextStr = raw === undefined || raw === null ? '' : String(raw).trim();
+      if (nextStr === currentStr) continue;
+      if (nextStr !== '') {
+        const num = Number(nextStr);
+        if (!Number.isFinite(num) || num < 100) {
+          showToast(`ราคาของ "${c.name}" ต้องไม่ต่ำกว่า 100 พอยต์`, 'error');
+          return;
+        }
+        changed.push({ id: c.id, price_cash: Math.round(num) });
+      } else {
+        changed.push({ id: c.id, price_cash: null });
+      }
+    }
+
+    // If nothing differs, save all chibis that currently have a valid price >= 100
+    const payloadUpdates =
+      changed.length > 0
+        ? changed
+        : tftChibisAdmin
+            .map((c) => {
+              const num = Number(tftPriceMap[c.id]);
+              return Number.isFinite(num) && num >= 100 ? { id: c.id, price_cash: Math.round(num) } : null;
+            })
+            .filter(Boolean);
+
+    if (payloadUpdates.length === 0) {
+      showToast('ไม่มีรายการราคาที่ต้องบันทึก', 'error');
+      return;
+    }
+
+    setSavingAllTftPrices(true);
+    try {
+      const res = await api.bulkUpdateTftPrices({ updates: payloadUpdates });
+      showToast(`บันทึกราคาทั้งหมดเรียบร้อย (${res.updated} รายการ)`);
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingAllTftPrices(false);
+    }
+  };
+
+  const handleDeleteSingleTftStockItem = async (item) => {
+    if (!window.confirm(`ยืนยันลบไอดี "${item.delivery_line}" ออกจากสต็อก?`)) return;
+    try {
+      await api.deleteAdminTftStockItem(item.id);
+      showToast('ลบไอดีออกจากสต็อกแล้ว');
+      await Promise.all([loadDashboardData(), loadTftStockLookup()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleInspectChibiStock = (chibiId) => {
+    setTftStockChibiFilter(chibiId);
+    setTftStockStatusFilter('all');
+    loadTftStockLookup({ chibi_id: chibiId, status: 'all' });
+    setTimeout(() => {
+      document.getElementById('tft-stock-lookup')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
   };
 
   const handleSaveSingleTftPrice = async (chibiId) => {
@@ -2967,14 +3067,42 @@ export default function AdminPage() {
             {/* 2. Price & Stock Manager (Sorted by In-Stock First) */}
             <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
-                    <DollarSign className="h-5 w-5 text-amber-300" />
-                    2. จัดการราคาจิบิทั้งหมด (เรียงจากที่มีของก่อน)
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    ตั้งราคาแยกแต่ละตัว หรือตั้งราคาพร้อมกันทั้งหมดได้ทันที (รายการที่ตั้งราคา + มีสต็อก จะเปิดปุ่ม &quot;ซื้อทันที&quot; หน้าร้านอัตโนมัติ)
-                  </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                      <DollarSign className="h-5 w-5 text-amber-300" />
+                      2. จัดการราคาจิบิทั้งหมด (เรียงจากที่มีของก่อน)
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      ตั้งราคาแยกแต่ละตัวแล้วกด &quot;บันทึกทั้งหมด&quot; ทีเดียว หรือตั้งราคาเท่ากันทั้งหมดได้ทันที (รายการที่ตั้งราคา + มีสต็อก จะเปิดปุ่ม &quot;ซื้อทันที&quot; หน้าร้านอัตโนมัติ)
+                    </p>
+                  </div>
+                  {(() => {
+                    const dirtyCount = tftChibisAdmin.filter((c) => {
+                      const cur = c.price_cash ? String(c.price_cash) : '';
+                      const nxt = tftPriceMap[c.id] === undefined || tftPriceMap[c.id] === null ? '' : String(tftPriceMap[c.id]).trim();
+                      return cur !== nxt;
+                    }).length;
+                    return (
+                      <button
+                        type="button"
+                        disabled={savingAllTftPrices}
+                        onClick={handleSaveAllTftPrices}
+                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition disabled:opacity-50 ${
+                          dirtyCount > 0
+                            ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 shadow-lg shadow-amber-500/20'
+                            : 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                        }`}
+                      >
+                        {savingAllTftPrices ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Save className="h-4 w-4" />
+                        )}
+                        {dirtyCount > 0 ? `บันทึกทั้งหมดที่แก้ไข (${dirtyCount})` : 'บันทึกทั้งหมด'}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -3076,8 +3204,8 @@ export default function AdminPage() {
 
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="relative">
-                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-500">
-                            ฿
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-500">
+                            P
                           </span>
                           <input
                             type="number"
@@ -3087,7 +3215,11 @@ export default function AdminPage() {
                               setTftPriceMap((p) => ({ ...p, [c.id]: e.target.value }))
                             }
                             placeholder="ขั้นต่ำ 100"
-                            className="w-28 rounded-xl border border-slate-700 bg-slate-900 py-1.5 pl-6 pr-2 text-xs font-bold text-cyan-200 outline-none focus:border-cyan-400"
+                            className={`w-28 rounded-xl border bg-slate-900 py-1.5 pl-6 pr-2 text-xs font-bold text-cyan-200 outline-none focus:border-cyan-400 ${
+                              String(c.price_cash || '') !== String(tftPriceMap[c.id] ?? '').trim()
+                                ? 'border-amber-400/80 ring-1 ring-amber-400/40'
+                                : 'border-slate-700'
+                            }`}
                           />
                         </div>
                         <button
@@ -3103,6 +3235,17 @@ export default function AdminPage() {
                           )}
                           บันทึก
                         </button>
+                        {(hasStock || c.sold_count > 0) && (
+                          <button
+                            type="button"
+                            onClick={() => handleInspectChibiStock(c.id)}
+                            title="ดูไอดีในสต็อกของตัวนี้"
+                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-bold text-indigo-200 hover:bg-indigo-500/25"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            ดูไอดี
+                          </button>
+                        )}
                         {hasStock && (
                           <button
                             type="button"
@@ -3121,6 +3264,170 @@ export default function AdminPage() {
                   <div className="py-10 text-center text-xs text-slate-500">
                     ไม่พบรายการจิบิที่ตรงกับเงื่อนไข
                   </div>
+                )}
+              </div>
+            </div>
+
+            {/* 2.5 TFT Stock Account Lookup */}
+            <div
+              id="tft-stock-lookup"
+              className="rounded-2xl border border-indigo-500/30 bg-[#0e1526] p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                    <Search className="h-5 w-5 text-indigo-300" />
+                    ตรวจสอบและค้นหาไอดีในสต็อก TFT (Stock Lookup)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    ค้นหาด้วยชื่อไอดี (ID), รหัสผ่าน, ชื่อจิบิ หรือชื่อลูกค้าที่ซื้อ เพื่อตรวจสอบสถานะหรือคัดลอก/ลบไอดีรายตัว (พร้อมขาย {tftStockCounts.available.toLocaleString('th-TH')} • ขายแล้ว {tftStockCounts.sold.toLocaleString('th-TH')})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadTftStockLookup()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${tftStockLoading ? 'animate-spin' : ''}`} />
+                  รีเฟรช
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-[#080c14] p-3">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={tftStockQuery}
+                    onChange={(e) => setTftStockQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') loadTftStockLookup({ q: e.currentTarget.value });
+                    }}
+                    placeholder="พิมพ์ ID ไอดี / รหัสผ่าน / ชื่อจิบิ / ชื่อผู้ซื้อ แล้วกด Enter..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 py-1.5 pl-9 pr-3 text-xs text-white outline-none focus:border-indigo-400"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadTftStockLookup()}
+                  className="rounded-xl bg-indigo-500 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-400"
+                >
+                  ค้นหา
+                </button>
+                <select
+                  value={tftStockStatusFilter}
+                  onChange={(e) => setTftStockStatusFilter(e.target.value)}
+                  className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="all">สถานะทั้งหมด</option>
+                  <option value="available">พร้อมขาย ({tftStockCounts.available})</option>
+                  <option value="sold">ขายแล้ว ({tftStockCounts.sold})</option>
+                </select>
+                <select
+                  value={tftStockChibiFilter}
+                  onChange={(e) => setTftStockChibiFilter(e.target.value)}
+                  className="max-w-[220px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="">ทุกจิบิ</option>
+                  {tftChibisAdmin
+                    .filter((c) => c.stock_count > 0 || c.sold_count > 0)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.stock_count} พร้อมขาย / {c.sold_count} ขายแล้ว)
+                      </option>
+                    ))}
+                </select>
+                {(tftStockQuery || tftStockChibiFilter || tftStockStatusFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTftStockQuery('');
+                      setTftStockChibiFilter('');
+                      setTftStockStatusFilter('all');
+                      loadTftStockLookup({ q: '', chibi_id: '', status: 'all' });
+                    }}
+                    className="rounded-xl border border-slate-700 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
+                  >
+                    ล้างตัวกรอง
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-[420px] overflow-y-auto space-y-2 pr-1">
+                {tftStockLoading && tftStockItems.length === 0 ? (
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+                  </div>
+                ) : tftStockItems.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500">
+                    ไม่พบไอดีในสต็อกที่ตรงกับคำค้นหา
+                  </div>
+                ) : (
+                  tftStockItems.map((item) => {
+                    const isSold = item.status === 'sold';
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border p-2.5 ${
+                          isSold
+                            ? 'border-slate-800 bg-[#090d17] opacity-80'
+                            : 'border-emerald-500/25 bg-[#0a1322]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                                isSold
+                                  ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                                  : 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                              }`}
+                            >
+                              {isSold ? 'ขายแล้ว' : 'พร้อมขาย'}
+                            </span>
+                            <span className="text-xs font-bold text-white truncate">
+                              {item.chibi_name || 'ไม่ระบุจิบิ'}
+                            </span>
+                            {isSold && item.buyer_username && (
+                              <span className="text-[11px] font-semibold text-cyan-300">
+                                ผู้ซื้อ: @{item.buyer_username}
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-500">
+                              #{item.id} • {isSold ? `ขายเมื่อ ${item.sold_at || '-'}` : `เพิ่มเมื่อ ${item.created_at || '-'}`}
+                            </span>
+                          </div>
+                          <div className="font-mono text-xs text-cyan-200 break-all bg-slate-950/70 rounded-lg px-2.5 py-1.5 border border-slate-800/80">
+                            {item.delivery_line}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(item.delivery_line);
+                              showToast('คัดลอกข้อมูลไอดีแล้ว');
+                            }}
+                            title="คัดลอก id:password:reward"
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/60 hover:text-white"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            คัดลอก
+                          </button>
+                          {!isSold && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSingleTftStockItem(item)}
+                              title="ลบไอดีนี้ออกจากสต็อก"
+                              className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>

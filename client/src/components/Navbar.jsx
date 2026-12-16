@@ -251,7 +251,7 @@ export default function Navbar({
                 <Link
                   to="/account/topup"
                   title="เติมพอยต์เข้ากระเป๋า"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/90 bg-slate-900/95 pl-2.5 pr-2 py-1.5 text-xs font-bold text-white transition hover:border-cyan-400/70 hover:bg-slate-800"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-700/90 bg-slate-900/95 pl-2.5 pr-2 py-1.5 text-xs font-bold text-white transition hover:border-cyan-400/70 hover:bg-slate-800"
                 >
                   <Wallet className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
                   <span className="font-display tracking-tight text-slate-100">

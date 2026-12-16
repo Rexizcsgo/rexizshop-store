@@ -180,6 +180,15 @@ export const api = {
       auth: true,
       json: payload,
     }),
+  getAdminTftStock: ({ q = '', chibi_id = '', status = 'all' } = {}) => {
+    const qs = new URLSearchParams();
+    if (q) qs.set('q', q);
+    if (chibi_id) qs.set('chibi_id', chibi_id);
+    if (status && status !== 'all') qs.set('status', status);
+    return request(`/api/admin/tft/stock${qs.toString() ? `?${qs}` : ''}`, { auth: true });
+  },
+  deleteAdminTftStockItem: (itemId) =>
+    request(`/api/admin/tft/stock/${encodeURIComponent(itemId)}`, { method: 'DELETE', auth: true }),
   clearTftStock: (chibiId = '') =>
     request(
       `/api/admin/tft/stock${chibiId ? `?chibi_id=${encodeURIComponent(chibiId)}` : ''}`,

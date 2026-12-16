@@ -2105,6 +2105,15 @@ app.post('/api/admin/tft/chibis/bulk-price', requireAdmin, adminActionLimiter, (
   const now = new Date().toISOString();
 
   if (Array.isArray(updates) && updates.length > 0) {
+    for (const u of updates) {
+      if (!u?.id) continue;
+      if (u.price_cash !== '' && u.price_cash !== null && u.price_cash !== undefined) {
+        const p = Math.round(Number(u.price_cash));
+        if (!Number.isFinite(p) || p < 100) {
+          return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 พอยต์ทุกรายการ' });
+        }
+      }
+    }
     const stmt = db.prepare('UPDATE tft_chibis SET price_cash = ?, updated_at = ? WHERE id = ?');
     let count = 0;
     db.exec('BEGIN IMMEDIATE');
@@ -2115,7 +2124,7 @@ app.post('/api/admin/tft/chibis/bulk-price', requireAdmin, adminActionLimiter, (
           u.price_cash === '' || u.price_cash === null || u.price_cash === undefined
             ? null
             : Math.round(Number(u.price_cash));
-        const finalPrice = p !== null && Number.isFinite(p) && p > 0 ? p : null;
+        const finalPrice = p !== null && Number.isFinite(p) && p >= 100 ? p : null;
         const info = stmt.run(finalPrice, now, String(u.id));
         count += Number(info.changes || 0);
       }
@@ -2141,6 +2150,79 @@ app.post('/api/admin/tft/chibis/bulk-price', requireAdmin, adminActionLimiter, (
       .run(parsed, now);
   }
   res.json({ ok: true, updated: Number(info.changes || 0), price_cash: parsed, scope });
+});
+
+app.get('/api/admin/tft/stock', requireAdmin, (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const chibiId = String(req.query.chibi_id || '').trim();
+  const status = String(req.query.status || 'all').trim(); // all | available | sold
+
+  const where = [];
+  const params = [];
+
+  if (chibiId) {
+    where.push('s.chibi_id = ?');
+    params.push(chibiId);
+  }
+  if (status === 'available' || status === 'sold') {
+    where.push('s.status = ?');
+    params.push(status);
+  }
+  if (q) {
+    where.push(
+      '(LOWER(s.delivery_line) LIKE ? OR LOWER(COALESCE(c.name, \'\')) LIKE ? OR LOWER(COALESCE(u.username, \'\')) LIKE ?)'
+    );
+    const like = `%${q}%`;
+    params.push(like, like, like);
+  }
+
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const items = db
+    .prepare(
+      `SELECT s.id, s.chibi_id, s.delivery_line, s.status, s.sold_to_user_id, s.order_id, s.created_at, s.sold_at,
+              COALESCE(c.name, '') as chibi_name,
+              COALESCE(c.avatar_url, '') as chibi_avatar,
+              COALESCE(u.username, '') as buyer_username
+       FROM tft_stock_items s
+       LEFT JOIN tft_chibis c ON c.id = s.chibi_id
+       LEFT JOIN users u ON u.id = s.sold_to_user_id
+       ${whereSql}
+       ORDER BY CASE WHEN s.status = 'available' THEN 0 ELSE 1 END, s.id DESC
+       LIMIT 300`
+    )
+    .all(...params);
+
+  const counts = db
+    .prepare(
+      `SELECT
+         SUM(CASE WHEN status = 'available' THEN 1 ELSE 0 END) as available,
+         SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) as sold
+       FROM tft_stock_items`
+    )
+    .get();
+
+  res.json({
+    items,
+    total_available: Number(counts?.available || 0),
+    total_sold: Number(counts?.sold || 0),
+  });
+});
+
+app.delete('/api/admin/tft/stock/:itemId', requireAdmin, adminActionLimiter, (req, res) => {
+  const itemId = Number(req.params.itemId);
+  if (!Number.isFinite(itemId) || itemId <= 0) {
+    return res.status(400).json({ error: 'รหัสสต็อกไม่ถูกต้อง' });
+  }
+  const existing = db.prepare('SELECT id, status FROM tft_stock_items WHERE id = ?').get(itemId);
+  if (!existing) {
+    return res.status(404).json({ error: 'ไม่พบรายการสต็อกนี้' });
+  }
+  if (existing.status === 'sold') {
+    return res.status(400).json({ error: 'ไม่สามารถลบไอดีที่ขายไปแล้วได้ (เก็บเป็นประวัติออเดอร์)' });
+  }
+  db.prepare('DELETE FROM tft_stock_items WHERE id = ?').run(itemId);
+  recalculateTftStockCounts();
+  res.json({ ok: true, deleted_id: itemId });
 });
 
 app.delete('/api/admin/tft/stock', requireAdmin, adminActionLimiter, (req, res) => {
