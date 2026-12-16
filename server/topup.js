@@ -33,13 +33,17 @@ function matchesShopReceiver(slipData, { accountName, accountNo, promptpay }) {
   const expectedAccDigits = digitsOnly(accountNo);
   const expectedProxyDigits = digitsOnly(promptpay);
 
-  // Check last 4 digits of bank account or PromptPay (banks mask middle digits like xxx-x-x6143-1)
+  // Check digits of bank account or PromptPay (banks mask digits like xxx-x-x6143-x or xxx-x-x6143-1)
   if (expectedAccDigits.length >= 4) {
     const tail4 = expectedAccDigits.slice(-4);
     const tail5 = expectedAccDigits.slice(-5);
     if (
-      (recAccDigits && (recAccDigits.endsWith(tail4) || recAccDigits.includes(tail5))) ||
-      (recProxyDigits && recProxyDigits.endsWith(tail4))
+      (recAccDigits.length >= 4 &&
+        (recAccDigits.endsWith(tail4) ||
+          recAccDigits.includes(tail5) ||
+          expectedAccDigits.includes(recAccDigits))) ||
+      (recProxyDigits.length >= 4 &&
+        (recProxyDigits.endsWith(tail4) || expectedAccDigits.includes(recProxyDigits)))
     ) {
       return true;
     }
@@ -47,8 +51,10 @@ function matchesShopReceiver(slipData, { accountName, accountNo, promptpay }) {
   if (expectedProxyDigits.length >= 4) {
     const tail4 = expectedProxyDigits.slice(-4);
     if (
-      (recProxyDigits && recProxyDigits.endsWith(tail4)) ||
-      (recAccDigits && recAccDigits.endsWith(tail4))
+      (recProxyDigits.length >= 4 &&
+        (recProxyDigits.endsWith(tail4) || expectedProxyDigits.includes(recProxyDigits))) ||
+      (recAccDigits.length >= 4 &&
+        (recAccDigits.endsWith(tail4) || expectedProxyDigits.includes(recAccDigits)))
     ) {
       return true;
     }
