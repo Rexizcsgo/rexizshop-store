@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react';
+import { ShoppingBag, CheckCircle2, Zap, Clock } from 'lucide-react';
+import { api, formatBaht } from '../api.js';
+
+function formatRelativeThai(iso) {
+  if (!iso) return 'ล่าสุด';
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return String(iso).slice(0, 10);
+  const diffSec = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  if (diffSec < 60) return 'เมื่อสักครู่';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} นาทีที่แล้ว`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} ชม. ที่แล้ว`;
+  const days = Math.floor(diffSec / 86400);
+  if (days <= 30) return `${days} วันที่แล้ว`;
+  return new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+}
+
+export default function RecentSalesSection() {
+  const [items, setItems] = useState([]);
+
+  useEffect(() => {
+    let mounted = true;
+    api
+      .getRecentSales()
+      .then((res) => {
+        if (mounted) setItems(Array.isArray(res?.items) ? res.items : []);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  if (items.length === 0) return null;
+
+  return (
+    <section className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+            <ShoppingBag className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+              รายการสั่งซื้อล่าสุด
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                อัปเดตสด
+              </span>
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              ยอดสั่งซื้อจริงจากลูกค้าในระบบ REXIZSHOP
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        {items.slice(0, 9).map((it) => {
+          const badgeClass =
+            it.game === 'tft'
+              ? 'border-cyan-500/35 bg-cyan-500/15 text-cyan-300'
+              : it.game === 'roblox'
+              ? 'border-indigo-500/35 bg-indigo-500/15 text-indigo-300'
+              : 'border-amber-400/35 bg-amber-400/15 text-amber-300';
+          return (
+            <div
+              key={it.id}
+              className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-[#0d1424]/90 px-3.5 py-3 transition hover:border-slate-700"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${badgeClass}`}
+                  >
+                    {it.game_label}
+                  </span>
+                  {it.is_flash && (
+                    <span className="inline-flex items-center gap-0.5 rounded-md bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-300">
+                      <Zap className="h-2.5 w-2.5 fill-current" />
+                      FLASH
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-0.5 text-[10px] text-emerald-400 font-semibold">
+                    <CheckCircle2 className="h-3 w-3" />
+                    สำเร็จ
+                  </span>
+                </div>
+                <div className="truncate font-display text-xs sm:text-sm font-bold text-white">
+                  {it.title}
+                </div>
+                <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                  <span className="truncate">โดย {it.buyer}</span>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-0.5 shrink-0">
+                    <Clock className="h-2.5 w-2.5" />
+                    {formatRelativeThai(it.sold_at)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="shrink-0 text-right">
+                <div className="font-display text-xs sm:text-sm font-extrabold text-emerald-300">
+                  {it.unit === 'point'
+                    ? `${Number(it.price || 0).toLocaleString('th-TH')} พอยต์`
+                    : formatBaht(it.price)}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

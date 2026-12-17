@@ -378,6 +378,129 @@ app.get('/api/tft/chibis', (req, res) => {
   });
 });
 
+function isFlashSaleLiveNow(fsCfg) {
+  if (!fsCfg?.enabled) return false;
+  const now = new Date();
+  if (fsCfg.schedule_mode === 'daily') {
+    const startStr = String(fsCfg.daily_start_time || '00:00').trim();
+    const endStr = String(fsCfg.daily_end_time || '02:00').trim();
+    const parseMins = (hhmm) => {
+      const m = hhmm.match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return null;
+      return Number(m[1]) * 60 + Number(m[2]);
+    };
+    const sMin = parseMins(startStr);
+    const eMin = parseMins(endStr);
+    if (sMin === null || eMin === null) return true;
+    const thNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+    const curMin = thNow.getUTCHours() * 60 + thNow.getUTCMinutes();
+    if (sMin === eMin) return true;
+    if (sMin < eMin) return curMin >= sMin && curMin < eMin;
+    // Overnight window e.g. 22:00 -> 02:00
+    return curMin >= sMin || curMin < eMin;
+  }
+  const nowMs = now.getTime();
+  const startMs = fsCfg.starts_at ? Date.parse(fsCfg.starts_at) : 0;
+  const endMs = fsCfg.ends_at ? Date.parse(fsCfg.ends_at) : Infinity;
+  return (
+    (!startMs || !Number.isFinite(startMs) || nowMs >= startMs) &&
+    (!endMs || !Number.isFinite(endMs) || nowMs <= endMs)
+  );
+}
+
+function maskBuyerName(name = '') {
+  const s = String(name || '').trim();
+  if (!s) return 'ลูกค้าหน้าร้าน';
+  if (s.length <= 2) return `${s[0]}*`;
+  if (s.length <= 4) return `${s[0]}**${s[s.length - 1]}`;
+  return `${s.slice(0, 2)}***${s.slice(-2)}`;
+}
+
+app.get('/api/public/recent-sales', (_req, res) => {
+  try {
+    const recentOrders = db
+      .prepare(
+        `SELECT o.id, o.item_code, o.item_title, o.price_points, o.created_at, COALESCE(u.username, '') as username
+         FROM orders o
+         LEFT JOIN users u ON u.id = o.user_id
+         WHERE o.status = 'completed'
+         ORDER BY o.id DESC
+         LIMIT 12`
+      )
+      .all();
+
+    const recentSoldListings = db
+      .prepare(
+        `SELECT id, game, code, title, price_cash, COALESCE(NULLIF(sold_at, ''), updated_at) as sold_time
+         FROM listings
+         WHERE status = 'sold'
+         ORDER BY sold_time DESC, id DESC
+         LIMIT 12`
+      )
+      .all();
+
+    const recentManual = db
+      .prepare(
+        `SELECT id, section, title, revenue, sold_at
+         FROM sales_records
+         ORDER BY sold_at DESC, id DESC
+         LIMIT 10`
+      )
+      .all();
+
+    const items = [];
+    for (const o of recentOrders) {
+      items.push({
+        id: `ord-${o.id}`,
+        game: 'tft',
+        game_label: 'TFT',
+        title: String(o.item_title || '').replace(/\s*\[FLASH SALE\]\s*/g, '').trim(),
+        is_flash: String(o.item_title || '').includes('[FLASH SALE]'),
+        buyer: maskBuyerName(o.username),
+        price: Number(o.price_points || 0),
+        unit: 'point',
+        sold_at: o.created_at,
+      });
+    }
+    for (const l of recentSoldListings) {
+      items.push({
+        id: `lst-${l.id}`,
+        game: l.game === 'roblox' ? 'roblox' : 'golden_spatula',
+        game_label: l.game === 'roblox' ? 'Roblox' : 'Golden Spatula',
+        title: `${l.code} — ${l.title}`,
+        is_flash: false,
+        buyer: 'ลูกค้าหน้าร้าน',
+        price: Number(l.price_cash || 0),
+        unit: 'baht',
+        sold_at: l.sold_time,
+      });
+    }
+    for (const m of recentManual) {
+      items.push({
+        id: `man-${m.id}`,
+        game: m.section || 'roblox',
+        game_label:
+          m.section === 'tft'
+            ? 'TFT'
+            : m.section === 'golden_spatula'
+            ? 'Golden Spatula'
+            : 'Roblox',
+        title: m.title,
+        is_flash: false,
+        buyer: 'ลูกค้าหน้าร้าน',
+        price: Number(m.revenue || 0),
+        unit: 'baht',
+        sold_at: m.sold_at,
+      });
+    }
+
+    items.sort((a, b) => Date.parse(b.sold_at || 0) - Date.parse(a.sold_at || 0));
+    res.json({ items: items.slice(0, 12) });
+  } catch (err) {
+    res.json({ items: [] });
+  }
+});
+
 app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
   const chibiId = String(req.body?.chibi_id || '').trim();
   if (!chibiId) {
@@ -394,7 +517,46 @@ app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
       return res.status(404).json({ error: 'ไม่พบรายการจิบิที่ต้องการซื้อ' });
     }
 
-    const price = Number(chibi.price_cash || 0);
+    // Check if an active Flash Sale (daily recurring or scheduled) applies to this TFT chibi
+    let effectivePrice = Number(chibi.price_cash || 0);
+    let appliedFlashSale = false;
+    try {
+      const fsCfg = JSON.parse(getSetting('flash_sale_json', '{}') || '{}');
+      if (isFlashSaleLiveNow(fsCfg) && Array.isArray(fsCfg.items)) {
+        const match = fsCfg.items.find(
+          (it) => it?.game === 'tft' && String(it.ref_id) === String(chibi.id)
+        );
+        const sp = Math.round(Number(match?.sale_price || 0));
+        if (Number.isFinite(sp) && sp > 0 && (effectivePrice <= 0 || sp < effectivePrice)) {
+          const dailyLimit = Math.max(0, Math.round(Number(fsCfg.daily_limit_per_user ?? 1)));
+          if (dailyLimit > 0) {
+            const thToday = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            const userFlashOrders = db
+              .prepare(
+                "SELECT created_at FROM orders WHERE user_id = ? AND status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
+              )
+              .all(req.user.id);
+            const usedToday = userFlashOrders.filter((o) => {
+              const d = new Date(o.created_at);
+              if (Number.isNaN(d.getTime())) return false;
+              return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10) === thToday;
+            }).length;
+            if (usedToday >= dailyLimit) {
+              db.exec('ROLLBACK');
+              return res.status(400).json({
+                error: `คุณใช้สิทธิ์ซื้อราคา Flash Sale ครบกำหนดวันนี้แล้ว (จำกัด ${dailyLimit} สิทธิ์/คน/วัน)`,
+              });
+            }
+          }
+          effectivePrice = sp;
+          appliedFlashSale = true;
+        }
+      }
+    } catch {
+      // ignore flash sale parse error
+    }
+
+    const price = effectivePrice;
     if (!Number.isFinite(price) || price <= 0) {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'รายการนี้ยังไม่ได้ตั้งราคาขาย กรุณาติดต่อแอดมิน' });
@@ -435,11 +597,12 @@ app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
       user.id
     );
 
+    const orderTitle = appliedFlashSale ? `${chibi.name} [FLASH SALE]` : chibi.name;
     const orderInfo = db
       .prepare(
         'INSERT INTO orders (user_id, item_code, item_title, price_points, status, delivery_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
       )
-      .run(user.id, 'TFT', chibi.name, price, 'completed', stockItem.delivery_line, now);
+      .run(user.id, 'TFT', orderTitle, price, 'completed', stockItem.delivery_line, now);
     const orderId = Number(orderInfo.lastInsertRowid);
 
     db.prepare(
@@ -2352,7 +2515,79 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
     ? String(req.query.month)
     : defaultMonth;
 
-  const tftUnitCost = Math.max(0, Number(getSetting('tft_unit_cost', '0')) || 0);
+  const manualTftUnitCost = Math.max(0, Number(getSetting('tft_unit_cost', '0')) || 0);
+  let tftCostCfg = {
+    rentals: [],
+    extra_signup_total: 0,
+    signup_cost_per_id: 0,
+    note: '',
+  };
+  try {
+    const parsedCfg = JSON.parse(getSetting('tft_cost_config_json', '{}') || '{}');
+    let rentals = Array.isArray(parsedCfg.rentals) ? parsedCfg.rentals : [];
+    // Backward compatibility with legacy single rental_cost
+    if (rentals.length === 0 && Number(parsedCfg.rental_cost) > 0) {
+      rentals = [
+        {
+          id: 'legacy-1',
+          label: parsedCfg.note || 'เครื่องเช่า #1',
+          cost: Number(parsedCfg.rental_cost) || 0,
+          start_date: '',
+          expires_at: String(parsedCfg.rental_expires_at || '').trim(),
+        },
+      ];
+    }
+    tftCostCfg = {
+      rentals: rentals.map((r, i) => ({
+        id: String(r?.id || `ddc-${i + 1}`),
+        label: String(r?.label || `เครื่องเช่า #${i + 1}`).trim(),
+        cost: Math.max(0, Number(r?.cost) || 0),
+        start_date: String(r?.start_date || '').trim(),
+        expires_at: String(r?.expires_at || '').trim(),
+      })),
+      extra_signup_total: Math.max(0, Number(parsedCfg.extra_signup_total) || 0),
+      signup_cost_per_id: Math.max(0, Number(parsedCfg.signup_cost_per_id) || 0),
+      note: String(parsedCfg.note || '').trim(),
+    };
+  } catch {
+    // keep defaults
+  }
+
+  const tftStockTotals = db
+    .prepare(
+      `SELECT
+         COUNT(*) as total,
+         SUM(CASE WHEN status = 'available' THEN 1 ELSE 0 END) as available,
+         SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) as sold
+       FROM tft_stock_items`
+    )
+    .get();
+  const totalTftAccounts = Number(tftStockTotals?.total || 0);
+  const availableTftAccounts = Number(tftStockTotals?.available || 0);
+  const soldTftAccounts = Number(tftStockTotals?.sold || 0);
+  const totalRentalCost = tftCostCfg.rentals.reduce((sum, r) => sum + r.cost, 0);
+  const totalPoolCost = totalRentalCost + tftCostCfg.extra_signup_total;
+  const hasAutoRentalCost = totalPoolCost > 0 || tftCostCfg.signup_cost_per_id > 0;
+  const avgPerIdFromPool = totalTftAccounts > 0 ? totalPoolCost / totalTftAccounts : 0;
+  const tftUnitCost = hasAutoRentalCost
+    ? Math.round((avgPerIdFromPool + tftCostCfg.signup_cost_per_id) * 100) / 100
+    : manualTftUnitCost;
+
+  const nowMs = Date.parse(`${defaultToday}T00:00:00+07:00`);
+  const rentalsWithDays = tftCostCfg.rentals.map((r) => {
+    let days_remaining = null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(r.expires_at)) {
+      const expMs = Date.parse(`${r.expires_at}T23:59:59+07:00`);
+      if (Number.isFinite(expMs) && Number.isFinite(nowMs)) {
+        days_remaining = Math.ceil((expMs - nowMs) / (24 * 60 * 60 * 1000)) - 1;
+      }
+    }
+    return { ...r, days_remaining };
+  });
+  const activeDaysList = rentalsWithDays
+    .map((r) => r.days_remaining)
+    .filter((d) => d !== null);
+  const rentalDaysRemaining = activeDaysList.length > 0 ? Math.min(...activeDaysList) : null;
 
   const toThDate = (iso) => {
     if (!iso) return '';
@@ -2491,6 +2726,21 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
     today: todayStr,
     month: monthStr,
     tft_unit_cost: tftUnitCost,
+    tft_cost_summary: {
+      mode: hasAutoRentalCost ? 'auto_rental' : 'manual',
+      rentals: rentalsWithDays,
+      rental_cost: totalRentalCost,
+      days_remaining: rentalDaysRemaining,
+      extra_signup_total: tftCostCfg.extra_signup_total,
+      signup_cost_per_id: tftCostCfg.signup_cost_per_id,
+      note: tftCostCfg.note,
+      total_pool_cost: totalPoolCost,
+      total_accounts: totalTftAccounts,
+      available_accounts: availableTftAccounts,
+      sold_accounts: soldTftAccounts,
+      avg_cost_per_account: tftUnitCost,
+      manual_unit_cost: manualTftUnitCost,
+    },
     members: {
       total: allUserRows.length,
       today: membersToday,
@@ -2650,6 +2900,22 @@ const SEO_ROUTES = {
     title: 'วิธีการสั่งซื้อ & ใช้งานระบบ | REXIZSHOP',
     desc: 'ขั้นตอนการสั่งซื้อไอดี Golden Spatula, การเติมพอยต์ซื้อ TFT อัตโนมัติ และตัวอย่างสัญญาผ่อนชำระ',
   },
+  '/tos': {
+    title: 'ข้อกำหนดและเงื่อนไขการใช้บริการ (ToS) | REXIZSHOP',
+    desc: 'ข้อกำหนดและเงื่อนไขการใช้บริการเว็บไซต์ REXIZSHOP (rexiz.net) ระบบพอยต์ การสั่งซื้อไอดีเกม และสัญญาผ่อนชำระ',
+  },
+  '/terms': {
+    title: 'ข้อกำหนดและเงื่อนไขการใช้บริการ (ToS) | REXIZSHOP',
+    desc: 'ข้อกำหนดและเงื่อนไขการใช้บริการเว็บไซต์ REXIZSHOP (rexiz.net)',
+  },
+  '/privacy': {
+    title: 'นโยบายความเป็นส่วนตัว (PDPA) | REXIZSHOP',
+    desc: 'นโยบายความเป็นส่วนตัวและการคุ้มครองข้อมูลส่วนบุคคลตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562 (PDPA) ของร้าน REXIZSHOP',
+  },
+  '/refund': {
+    title: 'นโยบายการคืนสินค้าและคืนเงิน | REXIZSHOP',
+    desc: 'นโยบายการคืนสินค้าดิจิทัล การคืนพอยต์ และการคืนเงินของร้าน REXIZSHOP (rexiz.net)',
+  },
 };
 
 function getSiteOrigin(req) {
@@ -2673,6 +2939,75 @@ app.get('/robots.txt', (req, res) => {
   );
 });
 
+function slugifySeo(text = '') {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/['’/]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function resolveDynamicSeoMeta(cleanPath, origin) {
+  // 1. TFT Chibi sub-route: /tft/chibi-blood-moon-aatrox
+  const tftMatch = cleanPath.match(/^\/tft\/([a-z0-9-]+)$/i);
+  if (tftMatch) {
+    const slug = tftMatch[1].toLowerCase();
+    const chibis = db.prepare('SELECT name, avatar_url, price_cash, stock_count, in_stock FROM tft_chibis').all();
+    const found = chibis.find((c) => slugifySeo(c.name) === slug);
+    if (found) {
+      const priceTxt = found.price_cash ? `ราคา ${Number(found.price_cash).toLocaleString('th-TH')} พอยต์` : 'สอบถามราคา';
+      const stockTxt = found.in_stock && found.stock_count > 0 ? `พร้อมส่งทันที (${found.stock_count} ไอดี)` : 'สินค้าหมดชั่วคราว';
+      return {
+        title: `${found.name} — ไอดี TFT Mythic Chibi | REXIZSHOP`,
+        desc: `ซื้อไอดี ${found.name} เกม Teamfight Tactics (TFT) ${priceTxt} • ${stockTxt} ส่งไอดีอัตโนมัติ 24 ชม. ที่ REXIZSHOP`,
+        image: found.avatar_url || '',
+      };
+    }
+  }
+
+  // 2. Golden Spatula item sub-route: /golden-spatula/gs0077 or /gs/gs0077
+  const gsMatch = cleanPath.match(/^\/(?:golden-spatula|gs)\/([a-z0-9_-]+)$/i);
+  if (gsMatch) {
+    const code = gsMatch[1].toUpperCase();
+    const row = db
+      .prepare("SELECT code, title, status, price_cash, images_json, description FROM listings WHERE game = 'golden_spatula' AND UPPER(code) = ?")
+      .get(code);
+    if (row) {
+      let imgs = [];
+      try { imgs = JSON.parse(row.images_json || '[]'); } catch {}
+      const firstImg = imgs[0] ? (imgs[0].startsWith('http') ? imgs[0] : `${origin}${imgs[0]}`) : '';
+      const statusTxt = row.status === 'available' ? 'พร้อมขาย' : row.status === 'reserved' ? 'กำลังผ่อน' : 'ขายแล้ว';
+      return {
+        title: `${row.code} ${row.title} — ไอดี Golden Spatula | REXIZSHOP`,
+        desc: `ไอดี Golden Spatula รหัส ${row.code} (${statusTxt}) ราคา ฿${Number(row.price_cash || 0).toLocaleString('th-TH')} คัดสรรปลอดภัย 100% ที่ REXIZSHOP`,
+        image: firstImg,
+      };
+    }
+  }
+
+  // 3. Roblox item sub-route: /roblox/item/rb0001
+  const rbMatch = cleanPath.match(/^\/roblox\/item\/([a-z0-9_-]+)$/i);
+  if (rbMatch) {
+    const code = rbMatch[1].toUpperCase();
+    const row = db
+      .prepare("SELECT code, title, status, price_cash, images_json FROM listings WHERE game = 'roblox' AND UPPER(code) = ?")
+      .get(code);
+    if (row) {
+      let imgs = [];
+      try { imgs = JSON.parse(row.images_json || '[]'); } catch {}
+      const firstImg = imgs[0] ? (imgs[0].startsWith('http') ? imgs[0] : `${origin}${imgs[0]}`) : '';
+      const statusTxt = row.status === 'available' ? 'พร้อมขาย' : 'ขายแล้ว';
+      return {
+        title: `${row.code} ${row.title} — ไอดี Roblox | REXIZSHOP`,
+        desc: `ไอดีเกม Roblox รหัส ${row.code} (${statusTxt}) ราคา ฿${Number(row.price_cash || 0).toLocaleString('th-TH')} ซื้อขายปลอดภัยที่ REXIZSHOP`,
+        image: firstImg,
+      };
+    }
+  }
+
+  return null;
+}
+
 app.get('/sitemap.xml', (req, res) => {
   const origin = getSiteOrigin(req);
   const paths = [
@@ -2689,14 +3024,45 @@ app.get('/sitemap.xml', (req, res) => {
     '/events',
     '/articles',
     '/how-to-buy',
+    '/tos',
+    '/privacy',
+    '/refund',
   ];
+
+  // Append individual TFT chibi SEO pages
+  try {
+    const chibis = db.prepare('SELECT name FROM tft_chibis ORDER BY in_stock DESC, name ASC').all();
+    for (const c of chibis) {
+      const slug = slugifySeo(c.name);
+      if (slug) paths.push(`/tft/${slug}`);
+    }
+  } catch {
+    // ignore
+  }
+
+  // Append individual Golden Spatula & Roblox listing SEO pages
+  try {
+    const allListings = db.prepare('SELECT game, code FROM listings ORDER BY id DESC').all();
+    for (const l of allListings) {
+      const codeSlug = String(l.code || '').trim().toLowerCase();
+      if (!codeSlug) continue;
+      if (l.game === 'roblox') {
+        paths.push(`/roblox/item/${codeSlug}`);
+      } else {
+        paths.push(`/golden-spatula/${codeSlug}`);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
   const today = new Date().toISOString().slice(0, 10);
   const urlsXml = paths
     .map(
       (p) =>
         `  <url><loc>${origin}${p}</loc><lastmod>${today}</lastmod><changefreq>${
           p === '/' || p === '/golden-spatula' || p === '/tft' ? 'daily' : 'weekly'
-        }</changefreq><priority>${p === '/' ? '1.0' : '0.8'}</priority></url>`
+        }</changefreq><priority>${p === '/' ? '1.0' : p.split('/').length <= 2 ? '0.8' : '0.7'}</priority></url>`
     )
     .join('\n');
   res
@@ -2715,12 +3081,12 @@ if (fs.existsSync(CLIENT_DIST)) {
   app.get('/{*splat}', (req, res) => {
     const indexPath = path.join(CLIENT_DIST, 'index.html');
     const cleanPath = (req.path || '/').replace(/\/+$/, '') || '/';
-    const meta = SEO_ROUTES[cleanPath];
+    const origin = getSiteOrigin(req);
+    const meta = SEO_ROUTES[cleanPath] || resolveDynamicSeoMeta(cleanPath, origin);
     if (!meta) {
       return res.sendFile(indexPath);
     }
     try {
-      const origin = getSiteOrigin(req);
       const escapeAttr = (s) =>
         String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
       let html = fs.readFileSync(indexPath, 'utf8');
@@ -2729,10 +3095,13 @@ if (fs.existsSync(CLIENT_DIST)) {
         `<meta name="description" content="${escapeAttr(meta.desc)}" />`,
         `<meta property="og:title" content="${escapeAttr(meta.title)}" />`,
         `<meta property="og:description" content="${escapeAttr(meta.desc)}" />`,
+        meta.image ? `<meta property="og:image" content="${escapeAttr(meta.image)}" />` : '',
         `<meta property="og:url" content="${escapeAttr(origin + cleanPath)}" />`,
         `<meta property="og:type" content="website" />`,
         `<link rel="canonical" href="${escapeAttr(origin + cleanPath)}" />`,
-      ].join('\n    ');
+      ]
+        .filter(Boolean)
+        .join('\n    ');
       html = html.replace('</head>', `    ${ogTags}\n  </head>`);
       res.type('html').send(html);
     } catch {

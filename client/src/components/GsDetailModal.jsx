@@ -69,6 +69,7 @@ function getRarityBadgeClass(item) {
 export default function GsDetailModal({
   listing,
   minInstallmentPrice,
+  flashSaleConfigRaw = '',
   onClose,
   onContact,
 }) {
@@ -91,7 +92,10 @@ export default function GsDetailModal({
 
   const isSold = listing.status === 'sold';
   const isReserved = listing.status === 'reserved';
-  const canInstallment = isInstallmentAllowed(listing, minInstallmentPrice);
+  const isRoblox = listing.game === 'roblox';
+  const canInstallment = !isRoblox && isInstallmentAllowed(listing, minInstallmentPrice);
+  const isFlashDiscount = false;
+  const displayPrice = listing.price_cash;
 
   const images = listing.images || [];
   const chars = listing.counts?.characters || {};
@@ -109,8 +113,10 @@ export default function GsDetailModal({
 
   const handleBuyClick = () => {
     const mode = canInstallment ? 'ซื้อสด / สอบถามผ่อน' : 'ซื้อสด';
-    const text = `สนใจไอดี Golden Spatula [${listing.code}] ${listing.title}\nราคาสด: ${formatBaht(
-      listing.price_cash
+    const gameTitle = isRoblox ? 'Roblox' : 'Golden Spatula';
+    const flashNote = isFlashDiscount ? ' [FLASH SALE]' : '';
+    const text = `สนใจไอดี ${gameTitle} [${listing.code}] ${listing.title}${flashNote}\nราคาสด: ${formatBaht(
+      displayPrice
     )} (${mode})`;
     onContact(text);
   };
@@ -200,9 +206,22 @@ export default function GsDetailModal({
                 <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-xs text-slate-400">ราคาซื้อสด</div>
-                      <div className="font-display text-3xl font-extrabold text-white">
-                        {formatBaht(listing.price_cash)}
+                      <div className="text-xs text-slate-400">
+                        {isFlashDiscount ? 'ราคา Flash Sale พิเศษ' : 'ราคาซื้อสด'}
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        {isFlashDiscount && (
+                          <span className="text-sm text-slate-500 line-through">
+                            {formatBaht(listing.price_cash)}
+                          </span>
+                        )}
+                        <div
+                          className={`font-display text-3xl font-extrabold ${
+                            isFlashDiscount ? 'text-amber-300' : 'text-white'
+                          }`}
+                        >
+                          {formatBaht(displayPrice)}
+                        </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -224,8 +243,8 @@ export default function GsDetailModal({
                     </div>
                   </div>
 
-                  {/* Installment Block */}
-                  {canInstallment ? (
+                  {/* Installment Block (Golden Spatula only) */}
+                  {!isRoblox && (canInstallment ? (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs space-y-1.5">
                       <div className="font-display text-sm font-bold text-amber-300">
                         รองรับการผ่อนชำระ (ทำสัญญาออนไลน์กับ REXIZSHOP)
@@ -272,7 +291,7 @@ export default function GsDetailModal({
                         • &quot;ผ่อนไปเล่นไปได้&quot; หรือ &quot;ผ่อนครบรับไอดีได้&quot;
                       </div>
                     </div>
-                  )}
+                  ))}
 
                   {/* CTA Button */}
                   <button

@@ -333,6 +333,25 @@ const DEFAULT_SETTINGS = {
   tft_sheet_csv_url: '',
   tft_last_riot_sync: '',
   tft_last_sheet_sync: '',
+  tft_cost_config_json: JSON.stringify({
+    rentals: [],
+    extra_signup_total: 0,
+    signup_cost_per_id: 0,
+    note: '',
+  }),
+  flash_sale_json: JSON.stringify({
+    enabled: false,
+    title: 'FLASH SALE ดีลเดือดจำกัดเวลา',
+    schedule_mode: 'daily',
+    daily_start_time: '00:00',
+    daily_end_time: '02:00',
+    daily_limit_per_user: 1,
+    starts_at: '',
+    ends_at: '',
+    items: [],
+  }),
+  tft_customer_info_text:
+    '• ไอดีสะอาด ส่งข้อมูล id:password:reward อัตโนมัติทันทีในหน้า "ประวัติการสั่งซื้อ"\n• สามารถเปลี่ยนรหัสผ่านและผูกอีเมลของลูกค้าเองได้\n• รับประกันของตรงปก มีจิบิตามที่เลือก 100% หากมีปัญหาทักแชทแอดมินดูแลตลอดครับ',
   tft_guide_text: '1. กดสั่งซื้อจิบิที่ต้องการ (ระบบตัดพอยต์และส่งข้อมูล id:password:reward ให้อัตโนมัติทันที)\n2. นำ ID และ Password ที่ได้รับไปล็อกอินเข้าเกม Riot / Teamfight Tactics\n3. ตรวจสอบของในคลัง และเปลี่ยนรหัสผ่าน/ผูกเมลให้เรียบร้อย\n4. สามารถดูประวัติข้อมูลที่ซื้อย้อนหลังได้ตลอดเวลาในหน้า "ประวัติการสั่งซื้อ"',
   tft_guide_youtube_url: '',
   how_to_buy_gs_text: '1. เลือกไอดี Golden Spatula ที่ต้องการจากหน้า "สินค้าทั้งหมด" (สามารถค้นหาชื่อจิบิ, สนาม, หรือกรองระดับความแรร์ได้)\n2. กดปุ่ม "ติดต่อซื้อ / สอบถามไอดีนี้" ระบบจะคัดลอกรหัสไอดีและราคาให้อัตโนมัติ\n3. กดทักแชท Facebook ส่วนตัว (ตอบเร็วที่สุด) หรือ Fanpage REXIZSHOP แล้ววางข้อความส่งให้แอดมิน\n4. กรณีต้องการผ่อนชำระ: ดาวน์ขั้นต่ำ 30% ของราคาป้าย สามารถยื่นระยะเวลาผ่อนได้ และสามารถตรวจสอบตัวอย่างสัญญาผ่อนได้ก่อนตัดสินใจ',
@@ -500,11 +519,13 @@ export const PUBLIC_SETTING_KEYS = [
   'contract_site_url',
   'home_slides_json',
   'recommended_items_json',
+  'flash_sale_json',
   'roblox_config_json',
   'tft_last_riot_sync',
   'tft_last_sheet_sync',
   'tft_guide_text',
   'tft_guide_youtube_url',
+  'tft_customer_info_text',
   'how_to_buy_gs_text',
   'topup_bank_name',
   'topup_account_name',
@@ -518,6 +539,7 @@ export const ADMIN_EDITABLE_SETTING_KEYS = [
   ...PUBLIC_SETTING_KEYS,
   'tft_sheet_csv_url',
   'tft_unit_cost',
+  'tft_cost_config_json',
   'topup_truemoney_phone',
 ];
 
@@ -534,6 +556,7 @@ export function getAdminSettings() {
   const result = getPublicSettings();
   result.tft_sheet_csv_url = getSetting('tft_sheet_csv_url', '');
   result.tft_unit_cost = getSetting('tft_unit_cost', '0');
+  result.tft_cost_config_json = getSetting('tft_cost_config_json', DEFAULT_SETTINGS.tft_cost_config_json);
   result.topup_truemoney_phone = getSetting('topup_truemoney_phone', '0638794275');
   return result;
 }

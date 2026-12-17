@@ -46,6 +46,7 @@ async function request(url, options = {}) {
 export const api = {
   // Public
   getPublicSettings: () => request('/api/public/settings'),
+  getRecentSales: () => request('/api/public/recent-sales'),
   getListings: (params = {}) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {

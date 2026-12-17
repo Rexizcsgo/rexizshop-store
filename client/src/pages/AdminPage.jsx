@@ -38,6 +38,7 @@ import {
   TrendingUp,
   TrendingDown,
   Copy,
+  Zap,
 } from 'lucide-react';
 import {
   api,
@@ -250,6 +251,42 @@ export default function AdminPage() {
   // Settings
   const [settings, setSettings] = useState({});
   const [savingSettings, setSavingSettings] = useState(false);
+  const [tftCostCfg, setTftCostCfg] = useState({
+    rentals: [],
+    extra_signup_total: '',
+    signup_cost_per_id: '',
+    note: '',
+  });
+  const [ddcForm, setDdcForm] = useState({
+    label: '',
+    cost: '',
+    start_date: '',
+    expires_at: '',
+  });
+  const [savingTftCostCfg, setSavingTftCostCfg] = useState(false);
+  const [flashSaleCfg, setFlashSaleCfg] = useState({
+    enabled: false,
+    title: 'FLASH SALE ดีลเดือดจำกัดเวลา',
+    schedule_mode: 'daily',
+    daily_start_time: '00:00',
+    daily_end_time: '02:00',
+    daily_limit_per_user: 1,
+    starts_at: '',
+    ends_at: '',
+    items: [],
+  });
+  const [flashAddForm, setFlashAddForm] = useState({
+    game: 'golden_spatula',
+    ref_id: '',
+    sale_price: '',
+    badge: '',
+    custom_title: '',
+    custom_category: 'ดีลพิเศษ',
+    orig_price: '',
+    custom_image: '',
+  });
+  const [uploadingFlashImg, setUploadingFlashImg] = useState(false);
+  const [savingFlashSale, setSavingFlashSale] = useState(false);
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [changingPw, setChangingPw] = useState(false);
@@ -315,6 +352,29 @@ export default function AdminPage() {
         setRecRobloxText('');
       }
       setTftUnitCostInput(String(setData?.tft_unit_cost ?? '0'));
+      try {
+        const parsedCost = JSON.parse(setData?.tft_cost_config_json || '{}');
+        let rentals = Array.isArray(parsedCost.rentals) ? parsedCost.rentals : [];
+        if (rentals.length === 0 && Number(parsedCost.rental_cost) > 0) {
+          rentals = [
+            {
+              id: 'legacy-1',
+              label: parsedCost.note || 'เครื่องเช่า #1',
+              cost: Number(parsedCost.rental_cost) || 0,
+              start_date: '',
+              expires_at: String(parsedCost.rental_expires_at || ''),
+            },
+          ];
+        }
+        setTftCostCfg({
+          rentals,
+          extra_signup_total: parsedCost.extra_signup_total ? String(parsedCost.extra_signup_total) : '',
+          signup_cost_per_id: parsedCost.signup_cost_per_id ? String(parsedCost.signup_cost_per_id) : '',
+          note: String(parsedCost.note || ''),
+        });
+      } catch {
+        setTftCostCfg({ rentals: [], extra_signup_total: '', signup_cost_per_id: '', note: '' });
+      }
       const chibisList = tftData.chibis || [];
       setTftChibisAdmin(chibisList);
       setTftPriceMap((prev) => {
@@ -621,14 +681,145 @@ export default function AdminPage() {
     }
   }, [authed, tab, dashMonth, dashDate, loadDashboardStats]);
 
+  const handleAddDdcRental = () => {
+    const costNum = Math.max(0, Number(ddcForm.cost) || 0);
+    if (costNum <= 0) {
+      showToast('กรุณากรอกค่าเช่าเครื่องคอมพ์ (DDC) ที่มากกว่า 0', 'error');
+      return;
+    }
+    const nextItem = {
+      id: `ddc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: String(ddcForm.label || '').trim() || `เครื่องเช่า #${(tftCostCfg.rentals?.length || 0) + 1}`,
+      cost: costNum,
+      start_date: String(ddcForm.start_date || '').trim(),
+      expires_at: String(ddcForm.expires_at || '').trim(),
+    };
+    setTftCostCfg((prev) => ({
+      ...prev,
+      rentals: [...(prev.rentals || []), nextItem],
+    }));
+    setDdcForm({ label: '', cost: '', start_date: '', expires_at: '' });
+  };
+
   const handleSaveTftUnitCost = async () => {
+    setSavingTftCostCfg(true);
     try {
+      const payload = {
+        rentals: (tftCostCfg.rentals || []).map((r) => ({
+          id: String(r.id || ''),
+          label: String(r.label || '').trim(),
+          cost: Math.max(0, Number(r.cost) || 0),
+          start_date: String(r.start_date || '').trim(),
+          expires_at: String(r.expires_at || '').trim(),
+        })),
+        extra_signup_total: Math.max(0, Number(tftCostCfg.extra_signup_total) || 0),
+        signup_cost_per_id: Math.max(0, Number(tftCostCfg.signup_cost_per_id) || 0),
+        note: String(tftCostCfg.note || '').trim(),
+      };
       const val = Math.max(0, Math.round(Number(tftUnitCostInput) || 0));
-      await api.saveAdminSettings({ tft_unit_cost: String(val) });
-      showToast(`บันทึกต้นทุนต่อไอดี TFT (${val.toLocaleString('th-TH')} บาท) เรียบร้อย`);
+      await api.saveAdminSettings({
+        tft_unit_cost: String(val),
+        tft_cost_config_json: JSON.stringify(payload),
+      });
+      showToast('บันทึกต้นทุนเฉลี่ย TFT เรียบร้อย');
       loadDashboardStats(dashMonth, dashDate);
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      setSavingTftCostCfg(false);
+    }
+  };
+
+  const handleUploadFlashCustomImg = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingFlashImg(true);
+    try {
+      const res = await api.uploadImages([file]);
+      const urls = res.images || res.urls || [];
+      if (urls[0]) {
+        setFlashAddForm((p) => ({ ...p, custom_image: urls[0] }));
+        showToast('อัปโหลดรูปสินค้า Flash Sale แล้ว');
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setUploadingFlashImg(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddFlashSaleItem = () => {
+    const sp = Math.max(0, Number(flashAddForm.sale_price) || 0);
+    if (sp <= 0) {
+      showToast('กรุณากรอกราคา Flash Sale ที่มากกว่า 0', 'error');
+      return;
+    }
+    if (flashAddForm.game === 'custom') {
+      if (!String(flashAddForm.custom_title || '').trim()) {
+        showToast('กรุณากรอกชื่อสินค้าใหม่ก่อน', 'error');
+        return;
+      }
+      setFlashSaleCfg((prev) => ({
+        ...prev,
+        items: [
+          ...(prev.items || []),
+          {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            game: 'custom',
+            ref_id: '',
+            custom_title: String(flashAddForm.custom_title || '').trim(),
+            custom_category: String(flashAddForm.custom_category || 'ดีลพิเศษ').trim(),
+            orig_price: Math.max(0, Number(flashAddForm.orig_price) || 0),
+            sale_price: sp,
+            custom_image: String(flashAddForm.custom_image || '').trim(),
+            badge: String(flashAddForm.badge || '').trim(),
+          },
+        ],
+      }));
+      setFlashAddForm((p) => ({
+        ...p,
+        custom_title: '',
+        orig_price: '',
+        sale_price: '',
+        custom_image: '',
+        badge: '',
+      }));
+      return;
+    }
+
+    if (!flashAddForm.ref_id) {
+      showToast('กรุณาเลือกรายการสินค้าก่อน', 'error');
+      return;
+    }
+    setFlashSaleCfg((prev) => ({
+      ...prev,
+      items: [
+        ...(prev.items || []),
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          game: flashAddForm.game,
+          ref_id: flashAddForm.ref_id,
+          sale_price: sp,
+          badge: String(flashAddForm.badge || '').trim(),
+        },
+      ],
+    }));
+    setFlashAddForm((p) => ({ ...p, ref_id: '', sale_price: '', badge: '' }));
+  };
+
+  const handleSaveFlashSale = async () => {
+    setSavingFlashSale(true);
+    try {
+      const updated = await api.saveAdminSettings({
+        flash_sale_json: JSON.stringify(flashSaleCfg),
+      });
+      setSettings(updated);
+      showToast('บันทึกการตั้งค่า Flash Sale หน้าแรกเรียบร้อย');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingFlashSale(false);
     }
   };
 
@@ -1509,6 +1700,7 @@ export default function AdminPage() {
       const updated = await api.saveAdminSettings({
         tft_guide_text: settings.tft_guide_text || '',
         tft_guide_youtube_url: settings.tft_guide_youtube_url || '',
+        tft_customer_info_text: settings.tft_customer_info_text || '',
       });
       setSettings(updated);
       showToast('บันทึกข้อความตัวอย่าง / ลิงก์ YouTube เรียบร้อย');
@@ -2018,30 +2210,227 @@ export default function AdminPage() {
                     </div>
                   </form>
 
-                  <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-3">
-                    <h3 className="font-display text-base font-bold text-white">
-                      ต้นทุนเฉลี่ยต่อไอดี TFT
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      ใช้คำนวณกำไรสุทธิของออเดอร์ TFT อัตโนมัติ (กำไร = ราคาขาย − ต้นทุนต่อตัว)
-                    </p>
-                    <div className="flex items-center gap-2">
+                  <div className="lg:col-span-5 rounded-2xl border border-amber-400/30 bg-[#0e1526] p-5 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-display text-base font-bold text-white">
+                          ต้นทุนเฉลี่ย TFT (ค่าเช่าเครื่อง DDC หลายเครื่อง + ค่าสมัครไอดี)
+                        </h3>
+                        <p className="text-[11px] text-slate-400">
+                          เพิ่มเครื่องเช่าได้หลายรายการแม้มีวันหมดอายุซ้อนทับกัน แล้วระบบจะหารเฉลี่ยกับไอดี TFT ทั้งหมดให้อัตโนมัติ
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Add DDC Rental Row */}
+                    <div className="rounded-xl border border-slate-800 bg-[#080c14] p-3 space-y-2">
+                      <div className="text-[11px] font-bold text-amber-200">+ เพิ่มค่าเช่าเครื่องคอมพ์ (DDC)</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={ddcForm.label}
+                          onChange={(e) => setDdcForm({ ...ddcForm, label: e.target.value })}
+                          placeholder="ชื่อเครื่อง เช่น DDC #1"
+                          className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          value={ddcForm.cost}
+                          onChange={(e) => setDdcForm({ ...ddcForm, cost: e.target.value })}
+                          placeholder="ค่าเช่า (บาท) เช่น 2800"
+                          className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                        <div>
+                          <label className="mb-0.5 block text-[10px] text-slate-500">วันเริ่มเช่า (ไม่บังคับ)</label>
+                          <input
+                            type="date"
+                            value={ddcForm.start_date}
+                            onChange={(e) => setDdcForm({ ...ddcForm, start_date: e.target.value })}
+                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-0.5 block text-[10px] text-slate-500">วันหมดอายุ</label>
+                          <input
+                            type="date"
+                            value={ddcForm.expires_at}
+                            onChange={(e) => setDdcForm({ ...ddcForm, expires_at: e.target.value })}
+                            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddDdcRental}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        เพิ่มรายการเครื่องเช่า
+                      </button>
+                    </div>
+
+                    {/* List of DDC Rentals */}
+                    {(tftCostCfg.rentals || []).length > 0 && (
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                        {tftCostCfg.rentals.map((r, idx) => {
+                          const expMs = r.expires_at ? Date.parse(`${r.expires_at}T23:59:59+07:00`) : NaN;
+                          const daysLeft = Number.isFinite(expMs)
+                            ? Math.ceil((expMs - Date.now()) / (24 * 60 * 60 * 1000))
+                            : null;
+                          return (
+                            <div
+                              key={r.id || idx}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-white truncate">
+                                  {r.label} —{' '}
+                                  <span className="text-amber-300">
+                                    ฿{Number(r.cost || 0).toLocaleString('th-TH')}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 flex flex-wrap items-center gap-1.5">
+                                  <span>
+                                    {r.start_date ? `${r.start_date} → ` : ''}
+                                    {r.expires_at ? `หมด ${r.expires_at}` : 'ไม่ระบุวันหมด'}
+                                  </span>
+                                  {daysLeft !== null && (
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 font-bold ${
+                                        daysLeft <= 3
+                                          ? 'bg-rose-500/20 text-rose-300'
+                                          : 'bg-emerald-500/15 text-emerald-300'
+                                      }`}
+                                    >
+                                      {daysLeft < 0 ? 'หมดอายุแล้ว' : `เหลือ ${daysLeft} วัน`}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTftCostCfg((prev) => ({
+                                    ...prev,
+                                    rentals: prev.rentals.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                                className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15"
+                                title="ลบรายการเครื่องเช่า"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Extra Signup Cost Inputs */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                          ค่าสมัครไอดีรวมเพิ่มเติม (บาท)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={tftCostCfg.extra_signup_total}
+                          onChange={(e) =>
+                            setTftCostCfg({ ...tftCostCfg, extra_signup_total: e.target.value })
+                          }
+                          placeholder="เช่น ค่าเมล/พร็อกซีรวม 500"
+                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                          หรือค่าสมัครต่อ 1 ไอดี (บาท/ตัว)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={tftCostCfg.signup_cost_per_id}
+                          onChange={(e) =>
+                            setTftCostCfg({ ...tftCostCfg, signup_cost_per_id: e.target.value })
+                          }
+                          placeholder="เช่น 5"
+                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
                       <input
-                        type="number"
-                        min="0"
-                        value={tftUnitCostInput}
-                        onChange={(e) => setTftUnitCostInput(e.target.value)}
-                        placeholder="ต้นทุน (บาท) เช่น 30"
+                        type="text"
+                        value={tftCostCfg.note}
+                        onChange={(e) => setTftCostCfg({ ...tftCostCfg, note: e.target.value })}
+                        placeholder="หมายเหตุเพิ่มเติม (ถ้ามี)"
                         className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
                       />
                       <button
                         type="button"
+                        disabled={savingTftCostCfg}
                         onClick={handleSaveTftUnitCost}
-                        className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
                       >
-                        บันทึกต้นทุน
+                        {savingTftCostCfg ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" />
+                        )}
+                        บันทึกต้นทุน TFT
                       </button>
                     </div>
+
+                    {/* OUTPUT SUMMARY BELOW */}
+                    {(() => {
+                      const totalAcc = Number(dashData.tft_cost_summary?.total_accounts || 0);
+                      const availAcc = Number(dashData.tft_cost_summary?.available_accounts || 0);
+                      const soldAcc = Number(dashData.tft_cost_summary?.sold_accounts || 0);
+                      const rentalsTotal = (tftCostCfg.rentals || []).reduce(
+                        (s, r) => s + (Number(r.cost) || 0),
+                        0
+                      );
+                      const pool = rentalsTotal + (Number(tftCostCfg.extra_signup_total) || 0);
+                      const perIdExtra = Number(tftCostCfg.signup_cost_per_id) || 0;
+                      const previewAvg =
+                        pool > 0 || perIdExtra > 0
+                          ? (totalAcc > 0 ? pool / totalAcc : 0) + perIdExtra
+                          : Number(tftUnitCostInput) || 0;
+                      return (
+                        <div className="rounded-xl border border-amber-400/35 bg-amber-400/10 p-3.5 space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-300">
+                              รวมค่าเช่าเครื่อง ({tftCostCfg.rentals?.length || 0} เครื่อง) + ค่าสมัครรวม:
+                            </span>
+                            <span className="font-bold text-cyan-300">
+                              ฿{pool.toLocaleString('th-TH')}
+                              {perIdExtra > 0 ? ` (+฿${perIdExtra}/ไอดี)` : ''}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-300">หารจำนวนไอดี TFT ในเว็บทั้งหมด:</span>
+                            <span className="font-bold text-white">
+                              {totalAcc.toLocaleString('th-TH')} ไอดี{' '}
+                              <span className="text-[10px] text-slate-400">
+                                (พร้อมขาย {availAcc} • ขายแล้ว {soldAcc})
+                              </span>
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between border-t border-amber-400/25 pt-2 mt-1">
+                            <span className="text-xs font-extrabold text-amber-200">
+                              สรุปต้นทุนเฉลี่ยต่อไอดี TFT:
+                            </span>
+                            <span className="font-display text-xl font-black text-amber-300">
+                              ฿{previewAvg.toLocaleString('th-TH', { maximumFractionDigits: 2 })} / ไอดี
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -3470,6 +3859,21 @@ export default function AdminPage() {
                   />
                 </div>
               )}
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-cyan-300">
+                  รายละเอียดไอดี TFT สำหรับลูกค้า (แสดงเหมือนกันทุกตัวเวลาลูกค้าคลิกดูรายละเอียดการ์ด)
+                </label>
+                <textarea
+                  rows={4}
+                  value={settings.tft_customer_info_text || ''}
+                  onChange={(e) =>
+                    setSettings({ ...settings, tft_customer_info_text: e.target.value })
+                  }
+                  placeholder="• ไอดีสะอาด ส่งข้อมูล id:password:reward อัตโนมัติทันที..."
+                  className="w-full rounded-xl border border-cyan-500/40 bg-slate-900 px-3.5 py-2.5 text-xs text-slate-100 outline-none focus:border-cyan-400"
+                />
+              </div>
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-300">

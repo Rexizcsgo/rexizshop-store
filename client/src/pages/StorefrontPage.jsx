@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Sparkles,
   Megaphone,
@@ -33,9 +33,17 @@ import TftDetailModal from '../components/TftDetailModal.jsx';
 import TftGuideModal from '../components/TftGuideModal.jsx';
 import RobloxSection, { parseRobloxConfig } from '../components/RobloxSection.jsx';
 import HomeBannerCarousel from '../components/HomeBannerCarousel.jsx';
+import RecentSalesSection from '../components/RecentSalesSection.jsx';
 import ContactModal from '../components/ContactModal.jsx';
 import AuthModal from '../components/AuthModal.jsx';
 import WalletModal from '../components/WalletModal.jsx';
+
+const slugifySeo = (text = '') =>
+  String(text || '')
+    .toLowerCase()
+    .replace(/['’/]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 
 export default function StorefrontPage({
   pageMode = 'home',
@@ -43,6 +51,7 @@ export default function StorefrontPage({
   initialRobloxService = 'accounts',
 }) {
   const navigate = useNavigate();
+  const routeParams = useParams();
   const [searchParams] = useSearchParams();
   const [settings, setSettings] = useState(null);
   const initialGame = initialTab || searchParams.get('game');
@@ -122,6 +131,55 @@ export default function StorefrontPage({
   const [contactText, setContactText] = useState('');
   const [contactOpen, setContactOpen] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState(0);
+
+  // Sync SEO item sub-routes (/tft/:slug, /golden-spatula/:code, /gs/:code, /roblox/item/:code)
+  useEffect(() => {
+    const slug = (routeParams.slug || '').toLowerCase();
+    if (!slug || activeTab !== 'tft') return;
+    const found = tftChibis.find((c) => slugifySeo(c.name) === slug);
+    if (found) {
+      setSelectedTft(found);
+      document.title = `${found.name} — ไอดี TFT Mythic Chibi | ${settings?.shop_name || 'REXIZSHOP'}`;
+    } else if (!tftLoading && !tftShowAll) {
+      setTftShowAll(true);
+    }
+  }, [routeParams.slug, activeTab, tftChibis, tftLoading, tftShowAll, settings?.shop_name]);
+
+  useEffect(() => {
+    const code = (routeParams.code || '').toUpperCase();
+    if (!code) return;
+    if (activeTab === 'golden_spatula') {
+      const found = gsListings.find((l) => String(l.code || '').toUpperCase() === code);
+      if (found) {
+        setSelectedGs(found);
+        document.title = `${found.code} ${found.title} — Golden Spatula | ${settings?.shop_name || 'REXIZSHOP'}`;
+      }
+    } else if (activeTab === 'roblox') {
+      const found = robloxListings.find((l) => String(l.code || '').toUpperCase() === code);
+      if (found) {
+        setSelectedGs(found);
+        document.title = `${found.code} ${found.title} — Roblox | ${settings?.shop_name || 'REXIZSHOP'}`;
+      }
+    }
+  }, [routeParams.code, activeTab, gsListings, robloxListings, settings?.shop_name]);
+
+  const handleOpenGsDetail = (listing) => {
+    setSelectedGs(listing);
+    if (listing?.code && pageMode === 'products') {
+      const target =
+        listing.game === 'roblox'
+          ? `/roblox/item/${String(listing.code).toLowerCase()}`
+          : `/golden-spatula/${String(listing.code).toLowerCase()}`;
+      navigate(target);
+    }
+  };
+
+  const handleOpenTftDetail = (chibi) => {
+    setSelectedTft(chibi);
+    if (chibi?.name && pageMode === 'products' && activeTab === 'tft') {
+      navigate(`/tft/${slugifySeo(chibi.name)}`);
+    }
+  };
 
   const loadUserSession = useCallback(async () => {
     if (!getUserToken()) {
@@ -676,6 +734,9 @@ export default function StorefrontPage({
                 </div>
               );
             })()}
+
+            {/* ================= RECENT SALES ON HOME ================= */}
+            <RecentSalesSection />
           </section>
           );
         })()}
@@ -911,7 +972,7 @@ export default function StorefrontPage({
                     key={item.id}
                     listing={item}
                     minInstallmentPrice={minInstallmentPrice}
-                    onSelect={setSelectedGs}
+                    onSelect={handleOpenGsDetail}
                   />
                 ))}
               </div>
@@ -1000,7 +1061,7 @@ export default function StorefrontPage({
             ) : tftChibis.length > 0 ? (
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5">
                 {tftChibis.map((chibi) => (
-                  <TftChibiCard key={chibi.id} chibi={chibi} onSelect={setSelectedTft} />
+                  <TftChibiCard key={chibi.id} chibi={chibi} onSelect={handleOpenTftDetail} />
                 ))}
               </div>
             ) : (
@@ -1033,7 +1094,7 @@ export default function StorefrontPage({
             initialService={initialRobloxService}
             robloxListings={robloxListings}
             loadingListings={robloxLoading}
-            onSelectListing={setSelectedGs}
+            onSelectListing={handleOpenGsDetail}
             onContact={openContact}
           />
         )}
@@ -1098,7 +1159,16 @@ export default function StorefrontPage({
           <div>
             © {new Date().getFullYear()} {settings?.shop_name || 'REXIZSHOP'} — All Rights Reserved.
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <Link to="/tos" className="text-slate-400 hover:text-cyan-300 transition">
+              ข้อกำหนดการใช้บริการ (ToS)
+            </Link>
+            <Link to="/privacy" className="text-slate-400 hover:text-cyan-300 transition">
+              นโยบายความเป็นส่วนตัว (PDPA)
+            </Link>
+            <Link to="/refund" className="text-slate-400 hover:text-cyan-300 transition">
+              นโยบายคืนเงิน
+            </Link>
             <button
               type="button"
               onClick={() => openContact('สวัสดีครับ ต้องการติดต่อสอบถามร้าน REXIZSHOP ครับ')}
@@ -1120,13 +1190,26 @@ export default function StorefrontPage({
       <GsDetailModal
         listing={selectedGs}
         minInstallmentPrice={minInstallmentPrice}
-        onClose={() => setSelectedGs(null)}
+        flashSaleConfigRaw={settings?.flash_sale_json || ''}
+        onClose={() => {
+          setSelectedGs(null);
+          if (routeParams.code) {
+            navigate(activeTab === 'roblox' ? '/roblox/accounts' : '/golden-spatula', { replace: true });
+          }
+        }}
         onContact={openContact}
       />
       <TftDetailModal
         chibi={selectedTft}
         user={user}
-        onClose={() => setSelectedTft(null)}
+        customerInfoText={settings?.tft_customer_info_text || ''}
+        flashSaleConfigRaw={settings?.flash_sale_json || ''}
+        onClose={() => {
+          setSelectedTft(null);
+          if (routeParams.slug) {
+            navigate('/tft', { replace: true });
+          }
+        }}
         onContact={openContact}
         onRequireAuth={() => {
           setSelectedTft(null);

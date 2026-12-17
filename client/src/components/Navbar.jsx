@@ -35,6 +35,7 @@ export default function Navbar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [productsMenuOpen, setProductsMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileProductsOpen, setMobileProductsOpen] = useState(true);
   const menuRef = useRef(null);
   const productsRef = useRef(null);
 
@@ -392,9 +393,88 @@ export default function Navbar({
 
         {/* Mobile Navigation Drawer */}
         {mobileNavOpen && (
-          <div className="md:hidden border-t border-slate-800/80 py-3 space-y-1">
+          <div className="md:hidden border-t border-slate-800/80 py-3 space-y-1 max-h-[80vh] overflow-y-auto">
             {navLinks.map((item) => {
               const active = isNavActive(item);
+              if (item.hasDropdown) {
+                return (
+                  <div key={item.id} className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setMobileProductsOpen((v) => !v)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 font-display text-sm font-bold transition ${
+                        active
+                          ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/40'
+                          : 'text-slate-200 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform ${
+                          mobileProductsOpen ? 'rotate-180 text-cyan-400' : 'text-slate-400'
+                        }`}
+                      />
+                    </button>
+                    {mobileProductsOpen && (
+                      <div className="ml-3 pl-3 border-l border-slate-800 space-y-1 py-1">
+                        {tabs.map((tab) => {
+                          const Icon = tab.icon;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              disabled={tab.disabled}
+                              onClick={() => {
+                                if (!tab.disabled) {
+                                  handleSelectGame(tab.id);
+                                  setMobileNavOpen(false);
+                                }
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800/80 hover:text-cyan-300"
+                            >
+                              <span className="flex items-center gap-2.5">
+                                {tab.imgIcon ? (
+                                  <img
+                                    src={tab.imgIcon}
+                                    alt=""
+                                    className="h-5 w-5 rounded-md object-cover"
+                                  />
+                                ) : (
+                                  Icon && <Icon className="h-4 w-4 text-cyan-400" />
+                                )}
+                                <span>{tab.label}</span>
+                              </span>
+                              {typeof tab.badge === 'number' && tab.badge > 0 && (
+                                <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                                  {tab.badge}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                        <div className="grid grid-cols-2 gap-1.5 pt-1 pl-2">
+                          <Link
+                            to="/roblox/topup"
+                            onClick={() => setMobileNavOpen(false)}
+                            className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:border-emerald-500/40"
+                          >
+                            <img src={ROBUX_ICON_URL} alt="" className="h-4 w-4 rounded object-cover" />
+                            เติมโรบัค
+                          </Link>
+                          <Link
+                            to="/roblox/gamepass"
+                            onClick={() => setMobileNavOpen(false)}
+                            className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 hover:border-amber-500/40"
+                          >
+                            <img src="/gift-icon.png" alt="" className="h-4 w-4 rounded object-cover" />
+                            กดเกมพาส
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
               return (
                 <Link
                   key={item.id}
@@ -413,6 +493,19 @@ export default function Navbar({
                 </Link>
               );
             })}
+            <div className="pt-2 mt-2 border-t border-slate-800/80 flex flex-wrap gap-2 px-2 text-[11px] text-slate-400">
+              <Link to="/tos" onClick={() => setMobileNavOpen(false)} className="hover:text-cyan-300">
+                ข้อกำหนด (ToS)
+              </Link>
+              <span>•</span>
+              <Link to="/privacy" onClick={() => setMobileNavOpen(false)} className="hover:text-cyan-300">
+                นโยบายความเป็นส่วนตัว
+              </Link>
+              <span>•</span>
+              <Link to="/refund" onClick={() => setMobileNavOpen(false)} className="hover:text-cyan-300">
+                นโยบายคืนเงิน
+              </Link>
+            </div>
           </div>
         )}
 

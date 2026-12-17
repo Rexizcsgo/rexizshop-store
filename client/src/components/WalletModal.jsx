@@ -171,11 +171,42 @@ export default function WalletModal({
                         -{Number(ord.price_points || 0).toLocaleString('th-TH')} พอยต์
                       </span>
                     </div>
-                    {ord.delivery_note && (
-                      <div className="rounded-lg bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-cyan-200">
-                        {ord.delivery_note}
-                      </div>
-                    )}
+                    {ord.delivery_note && (() => {
+                      const parts = String(ord.delivery_note).split(':');
+                      const hasCreds = parts.length >= 2 && parts[0].trim() && parts[1].trim();
+                      const userPart = hasCreds ? parts[0].trim() : '';
+                      const passPart = hasCreds ? parts[1].trim() : '';
+                      return (
+                        <div className="space-y-1.5 rounded-lg bg-slate-950 px-2.5 py-2 font-mono text-[11px] text-cyan-200 border border-slate-800">
+                          <div className="break-all select-all">{ord.delivery_note}</div>
+                          {hasCreds && (
+                            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800/80 font-sans">
+                              <button
+                                type="button"
+                                onClick={() => navigator.clipboard?.writeText(userPart)}
+                                className="rounded bg-cyan-500/15 border border-cyan-500/30 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-500/25"
+                              >
+                                คัดลอก ID
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigator.clipboard?.writeText(passPart)}
+                                className="rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold text-amber-300 hover:bg-amber-500/25"
+                              >
+                                คัดลอกรหัสผ่าน
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigator.clipboard?.writeText(`${userPart}:${passPart}`)}
+                                className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                              >
+                                คัดลอก ID:Pass
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <div className="text-[10px] text-slate-500">
                       {new Date(ord.created_at).toLocaleString('th-TH')} • {ord.status}
                     </div>

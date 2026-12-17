@@ -1,6 +1,10 @@
 @import "tailwindcss";
 
 @layer base {
+  html, body {
+    overflow-x: hidden;
+  }
+
   body {
     font-family: "Noto Sans Thai", system-ui, -apple-system, sans-serif;
     background-color: #080c14;

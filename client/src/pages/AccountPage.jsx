@@ -685,38 +685,102 @@ export default function AccountPage({ section = 'overview' }) {
                               -{Number(ord.price_points || 0).toLocaleString('th-TH')} พอยต์
                             </span>
                           </div>
-                          {ord.delivery_note && (
-                            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#080c14] px-3 py-2 border border-cyan-500/30">
-                              <code className="break-all font-mono text-xs text-cyan-200 select-all">
-                                {ord.delivery_note}
-                              </code>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  try {
-                                    await navigator.clipboard.writeText(ord.delivery_note);
-                                    setCopiedOrderId(ord.id);
-                                    setTimeout(() => setCopiedOrderId(null), 2000);
-                                  } catch {
-                                    // ignore
-                                  }
-                                }}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-500/40 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/30"
-                              >
-                                {copiedOrderId === ord.id ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5 text-emerald-300" />
-                                    คัดลอกแล้ว
-                                  </>
+                          {ord.delivery_note && (() => {
+                            const parts = String(ord.delivery_note).split(':');
+                            const hasCreds = parts.length >= 2 && parts[0].trim() && parts[1].trim();
+                            const userPart = hasCreds ? parts[0].trim() : '';
+                            const passPart = hasCreds ? parts[1].trim() : '';
+                            const bothPart = hasCreds ? `${userPart}:${passPart}` : String(ord.delivery_note);
+                            const copyVal = async (val, key) => {
+                              try {
+                                await navigator.clipboard.writeText(val);
+                                setCopiedOrderId(key);
+                                setTimeout(() => setCopiedOrderId(null), 2000);
+                              } catch {
+                                // ignore
+                              }
+                            };
+                            return (
+                              <div className="space-y-2 rounded-xl bg-[#080c14] px-3 py-2.5 border border-cyan-500/30">
+                                <code className="block break-all font-mono text-xs text-cyan-200 select-all">
+                                  {ord.delivery_note}
+                                </code>
+                                {hasCreds ? (
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/80">
+                                    <button
+                                      type="button"
+                                      onClick={() => copyVal(userPart, `${ord.id}-user`)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/15 border border-cyan-500/40 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/25"
+                                    >
+                                      {copiedOrderId === `${ord.id}-user` ? (
+                                        <>
+                                          <Check className="h-3 w-3 text-emerald-300" />
+                                          คัดลอก ID แล้ว
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="h-3 w-3" />
+                                          คัดลอก ID
+                                        </>
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyVal(passPart, `${ord.id}-pass`)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25"
+                                    >
+                                      {copiedOrderId === `${ord.id}-pass` ? (
+                                        <>
+                                          <Check className="h-3 w-3 text-emerald-300" />
+                                          คัดลอกรหัสแล้ว
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="h-3 w-3" />
+                                          คัดลอกรหัสผ่าน
+                                        </>
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyVal(bothPart, `${ord.id}-both`)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                                    >
+                                      {copiedOrderId === `${ord.id}-both` ? (
+                                        <>
+                                          <Check className="h-3 w-3 text-emerald-300" />
+                                          คัดลอก ID:Pass แล้ว
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="h-3 w-3" />
+                                          คัดลอก ID:Pass
+                                        </>
+                                      )}
+                                    </button>
+                                  </div>
                                 ) : (
-                                  <>
-                                    <Copy className="h-3.5 w-3.5" />
-                                    คัดลอก
-                                  </>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyVal(ord.delivery_note, `${ord.id}-full`)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 border border-cyan-500/40 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/30"
+                                  >
+                                    {copiedOrderId === `${ord.id}-full` ? (
+                                      <>
+                                        <Check className="h-3.5 w-3.5 text-emerald-300" />
+                                        คัดลอกแล้ว
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-3.5 w-3.5" />
+                                        คัดลอก
+                                      </>
+                                    )}
+                                  </button>
                                 )}
-                              </button>
-                            </div>
-                          )}
+                              </div>
+                            );
+                          })()}
                           <div className="text-[11px] text-slate-500">
                             {new Date(ord.created_at).toLocaleString('th-TH')} • {ord.status}
                           </div>
