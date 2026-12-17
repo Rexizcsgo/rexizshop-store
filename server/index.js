@@ -2320,6 +2320,78 @@ app.post('/api/admin/tft/chibis/bulk-price', requireAdmin, adminActionLimiter, (
   res.json({ ok: true, updated: Number(info.changes || 0), price_cash: parsed, scope });
 });
 
+app.get('/api/admin/tft/stock/export', requireAdmin, (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const chibiId = String(req.query.chibi_id || '').trim();
+  const status = String(req.query.status || 'available').trim(); // available | sold | all
+  const idsRaw = String(req.query.ids || '').trim();
+
+  const where = [];
+  const params = [];
+
+  if (idsRaw) {
+    const idList = idsRaw
+      .split(',')
+      .map((v) => Number(v.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    if (idList.length > 0) {
+      where.push(`s.id IN (${idList.map(() => '?').join(',')})`);
+      params.push(...idList);
+    }
+  }
+  if (chibiId) {
+    where.push('s.chibi_id = ?');
+    params.push(chibiId);
+  }
+  if (status === 'available' || status === 'sold') {
+    where.push('s.status = ?');
+    params.push(status);
+  }
+  if (q) {
+    where.push(
+      '(LOWER(s.delivery_line) LIKE ? OR LOWER(COALESCE(c.name, \'\')) LIKE ? OR LOWER(COALESCE(u.username, \'\')) LIKE ?)'
+    );
+    const like = `%${q}%`;
+    params.push(like, like, like);
+  }
+
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = db
+    .prepare(
+      `SELECT s.id, s.chibi_id, s.delivery_line, s.status, s.created_at, s.sold_at,
+              COALESCE(c.name, '') as chibi_name,
+              COALESCE(u.username, '') as buyer_username
+       FROM tft_stock_items s
+       LEFT JOIN tft_chibis c ON c.id = s.chibi_id
+       LEFT JOIN users u ON u.id = s.sold_to_user_id
+       ${whereSql}
+       ORDER BY COALESCE(c.name, '') ASC, s.id ASC`
+    )
+    .all(...params);
+
+  const items = rows.map((r) => {
+    const parts = String(r.delivery_line || '').split(':');
+    const accId = (parts[0] || '').trim();
+    const accPass = (parts[1] || '').trim();
+    const reward = parts.slice(2).join(':').trim() || r.chibi_name || '';
+    return {
+      stock_id: r.id,
+      chibi_id: r.chibi_id,
+      chibi_name: r.chibi_name,
+      status: r.status,
+      id: accId,
+      password: accPass,
+      reward,
+      line: r.delivery_line,
+      buyer_username: r.buyer_username || '',
+      created_at: r.created_at,
+      sold_at: r.sold_at,
+    };
+  });
+
+  res.json({ count: items.length, items });
+});
+
 app.get('/api/admin/tft/stock', requireAdmin, (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   const chibiId = String(req.query.chibi_id || '').trim();

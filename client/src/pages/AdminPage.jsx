@@ -236,6 +236,9 @@ export default function AdminPage() {
   const [tftStockStatusFilter, setTftStockStatusFilter] = useState('all'); // all | available | sold
   const [tftStockChibiFilter, setTftStockChibiFilter] = useState('');
   const [tftStockCounts, setTftStockCounts] = useState({ available: 0, sold: 0 });
+  const [selectedTftStockIds, setSelectedTftStockIds] = useState([]);
+  const [tftExportFormat, setTftExportFormat] = useState('line'); // line | userpass | json
+  const [exportingTftStock, setExportingTftStock] = useState(false);
   const [clearingTftStock, setClearingTftStock] = useState(false);
   const [savingTftGuide, setSavingTftGuide] = useState(false);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -1570,6 +1573,93 @@ export default function AdminPage() {
       loadTftStockLookup();
     }
   }, [authed, tab, tftStockStatusFilter, tftStockChibiFilter]);
+
+  const toggleSelectTftStockId = (id) => {
+    setSelectedTftStockIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleExportTftStock = async ({
+    mode = 'download', // download | copy
+    scope = 'all_available', // all_available | filtered | selected | chibi
+    chibiId = '',
+    chibiName = '',
+  } = {}) => {
+    if (scope === 'selected' && selectedTftStockIds.length === 0) {
+      showToast('กรุณาติ๊กเลือกรายการไอดีที่ต้องการดึงก่อน', 'error');
+      return;
+    }
+    setExportingTftStock(true);
+    try {
+      const params =
+        scope === 'all_available'
+          ? { status: 'available' }
+          : scope === 'selected'
+          ? { status: 'all', ids: selectedTftStockIds }
+          : scope === 'chibi'
+          ? { status: 'available', chibi_id: chibiId }
+          : {
+              q: tftStockQuery,
+              chibi_id: tftStockChibiFilter,
+              status: tftStockStatusFilter,
+            };
+
+      const res = await api.exportAdminTftStock(params);
+      const items = res.items || [];
+      if (items.length === 0) {
+        showToast('ไม่พบรายการไอดีในสต็อกตามเงื่อนไขที่เลือก', 'error');
+        return;
+      }
+
+      let content = '';
+      let ext = 'txt';
+      let mime = 'text/plain;charset=utf-8';
+      if (tftExportFormat === 'json') {
+        content = JSON.stringify(
+          items.map((it) => ({
+            line: it.line,
+            id: it.id,
+            password: it.password,
+            reward: it.reward,
+          })),
+          null,
+          2
+        );
+        ext = 'json';
+        mime = 'application/json;charset=utf-8';
+      } else if (tftExportFormat === 'userpass') {
+        content = items.map((it) => `${it.id}:${it.password}`).join('\n');
+      } else {
+        content = items.map((it) => it.line).join('\n');
+      }
+
+      if (mode === 'copy') {
+        await navigator.clipboard.writeText(content);
+        showToast(`คัดลอกสต็อก TFT เรียบร้อย (${items.length} ไอดี)`);
+        return;
+      }
+
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      const safeName = chibiName
+        ? chibiName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+        : scope;
+      a.href = url;
+      a.download = `tft-stock-${safeName}-${stamp}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`ดึงไฟล์สต็อก TFT สำเร็จ (${items.length} ไอดี)`);
+    } catch (err) {
+      showToast(err.message || 'ดึงสต็อกไม่สำเร็จ', 'error');
+    } finally {
+      setExportingTftStock(false);
+    }
+  };
 
   const handleSaveAllTftPrices = async () => {
     const changed = [];
@@ -3638,6 +3728,25 @@ export default function AdminPage() {
                         {hasStock && (
                           <button
                             type="button"
+                            disabled={exportingTftStock}
+                            onClick={() =>
+                              handleExportTftStock({
+                                mode: 'download',
+                                scope: 'chibi',
+                                chibiId: c.id,
+                                chibiName: c.name,
+                              })
+                            }
+                            title="ดึงสต็อกเฉพาะตัวนี้เป็นไฟล์"
+                            className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            ดึงสต็อก
+                          </button>
+                        )}
+                        {hasStock && (
+                          <button
+                            type="button"
                             onClick={() => handleClearTftStock(c.id, c.name)}
                             title="ล้างสต็อกตัวนี้"
                             className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
@@ -3672,14 +3781,46 @@ export default function AdminPage() {
                     ค้นหาด้วยชื่อไอดี (ID), รหัสผ่าน, ชื่อจิบิ หรือชื่อลูกค้าที่ซื้อ เพื่อตรวจสอบสถานะหรือคัดลอก/ลบไอดีรายตัว (พร้อมขาย {tftStockCounts.available.toLocaleString('th-TH')} • ขายแล้ว {tftStockCounts.sold.toLocaleString('th-TH')})
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => loadTftStockLookup()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${tftStockLoading ? 'animate-spin' : ''}`} />
-                  รีเฟรช
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={tftExportFormat}
+                    onChange={(e) => setTftExportFormat(e.target.value)}
+                    title="รูปแบบไฟล์/ข้อความที่ดึงออก"
+                    className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-amber-200"
+                  >
+                    <option value="line">รูปแบบ id:pass:reward</option>
+                    <option value="userpass">รูปแบบ id:pass (เช็กไอดีง่าย)</option>
+                    <option value="json">รูปแบบ JSON (นำเข้าเว็บใหม่ได้)</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={exportingTftStock || tftStockCounts.available === 0}
+                    onClick={() =>
+                      handleExportTftStock({ mode: 'download', scope: 'all_available' })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    ดึงสต็อกพร้อมขายทั้งหมด ({tftStockCounts.available})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingTftStock || tftStockCounts.available === 0}
+                    onClick={() => handleExportTftStock({ mode: 'copy', scope: 'all_available' })}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    คัดลอกทั้งหมด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadTftStockLookup()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${tftStockLoading ? 'animate-spin' : ''}`} />
+                    รีเฟรช
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-[#080c14] p-3">
@@ -3742,6 +3883,83 @@ export default function AdminPage() {
                 )}
               </div>
 
+              {/* Filtered / Selected Export Action Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const visibleIds = tftStockItems.map((it) => it.id);
+                      const allSelected =
+                        visibleIds.length > 0 &&
+                        visibleIds.every((id) => selectedTftStockIds.includes(id));
+                      if (allSelected) {
+                        setSelectedTftStockIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+                      } else {
+                        setSelectedTftStockIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+                      }
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-indigo-400/60"
+                  >
+                    เลือก/ยกเลิกทั้งหมดที่แสดง ({tftStockItems.length})
+                  </button>
+                  {selectedTftStockIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTftStockIds([])}
+                      className="text-[11px] text-rose-300 hover:underline"
+                    >
+                      ล้างที่เลือก ({selectedTftStockIds.length})
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedTftStockIds.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={exportingTftStock}
+                        onClick={() => handleExportTftStock({ mode: 'download', scope: 'selected' })}
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-400 disabled:opacity-50"
+                      >
+                        <Download className="h-3 w-3" />
+                        ดึงเฉพาะที่เลือก ({selectedTftStockIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportingTftStock}
+                        onClick={() => handleExportTftStock({ mode: 'copy', scope: 'selected' })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
+                      >
+                        <Copy className="h-3 w-3" />
+                        คัดลอกที่เลือก
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={exportingTftStock || tftStockItems.length === 0}
+                        onClick={() => handleExportTftStock({ mode: 'download', scope: 'filtered' })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40"
+                      >
+                        <Download className="h-3 w-3" />
+                        ดึงตามตัวกรองนี้ ({tftStockItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportingTftStock || tftStockItems.length === 0}
+                        onClick={() => handleExportTftStock({ mode: 'copy', scope: 'filtered' })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:text-white disabled:opacity-40"
+                      >
+                        <Copy className="h-3 w-3" />
+                        คัดลอกตามตัวกรอง
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
               <div className="max-h-[420px] overflow-y-auto space-y-2 pr-1">
                 {tftStockLoading && tftStockItems.length === 0 ? (
                   <div className="flex justify-center py-8">
@@ -3754,16 +3972,27 @@ export default function AdminPage() {
                 ) : (
                   tftStockItems.map((item) => {
                     const isSold = item.status === 'sold';
+                    const isChecked = selectedTftStockIds.includes(item.id);
                     return (
                       <div
                         key={item.id}
                         className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border p-2.5 ${
-                          isSold
+                          isChecked
+                            ? 'border-indigo-400/60 bg-indigo-500/10'
+                            : isSold
                             ? 'border-slate-800 bg-[#090d17] opacity-80'
                             : 'border-emerald-500/25 bg-[#0a1322]'
                         }`}
                       >
-                        <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectTftStockId(item.id)}
+                            className="mt-1 h-4 w-4 shrink-0 accent-indigo-500 cursor-pointer"
+                            aria-label={`เลือกไอดี #${item.id}`}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
                               className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
@@ -3788,6 +4017,7 @@ export default function AdminPage() {
                           </div>
                           <div className="font-mono text-xs text-cyan-200 break-all bg-slate-950/70 rounded-lg px-2.5 py-1.5 border border-slate-800/80">
                             {item.delivery_line}
+                          </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">

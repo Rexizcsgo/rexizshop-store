@@ -181,6 +181,14 @@ export const api = {
       auth: true,
       json: payload,
     }),
+  exportAdminTftStock: ({ q = '', chibi_id = '', status = 'available', ids = [] } = {}) => {
+    const qs = new URLSearchParams();
+    if (q) qs.set('q', q);
+    if (chibi_id) qs.set('chibi_id', chibi_id);
+    if (status) qs.set('status', status);
+    if (Array.isArray(ids) && ids.length > 0) qs.set('ids', ids.join(','));
+    return request(`/api/admin/tft/stock/export${qs.toString() ? `?${qs}` : ''}`, { auth: true });
+  },
   getAdminTftStock: ({ q = '', chibi_id = '', status = 'all' } = {}) => {
     const qs = new URLSearchParams();
     if (q) qs.set('q', q);
