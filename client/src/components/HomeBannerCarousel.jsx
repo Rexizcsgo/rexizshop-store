@@ -136,7 +136,7 @@ export default function HomeBannerCarousel({ slides = [] }) {
   };
 
   return (
-    <div className="relative h-[210px] sm:h-[260px] lg:h-[300px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0b1120] shadow-xl group">
+    <div className="relative aspect-[8/3] lg:aspect-auto lg:h-[300px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0b1120] shadow-xl group">
       {/* Main Slide */}
       <div
         onClick={() => handleSlideClick(current)}
@@ -154,10 +154,10 @@ export default function HomeBannerCarousel({ slides = [] }) {
               e.stopPropagation();
               setIndex((i) => (i - 1 + activeSlides.length) % activeSlides.length);
             }}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm border border-white/15 opacity-80 hover:opacity-100 hover:bg-black/80 transition"
+            className="absolute left-1.5 sm:left-2.5 top-1/2 -translate-y-1/2 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm border border-white/15 opacity-75 hover:opacity-100 hover:bg-black/80 transition"
             aria-label="สไลด์ก่อนหน้า"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
           </button>
           <button
             type="button"
@@ -165,14 +165,14 @@ export default function HomeBannerCarousel({ slides = [] }) {
               e.stopPropagation();
               setIndex((i) => (i + 1) % activeSlides.length);
             }}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm border border-white/15 opacity-80 hover:opacity-100 hover:bg-black/80 transition"
+            className="absolute right-1.5 sm:right-2.5 top-1/2 -translate-y-1/2 z-10 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm border border-white/15 opacity-75 hover:opacity-100 hover:bg-black/80 transition"
             aria-label="สไลด์ถัดไป"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
           </button>
 
           {/* Bottom Dots + Pause */}
-          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 rounded-full bg-black/55 px-2.5 py-1 backdrop-blur-sm border border-white/10">
+          <div className="absolute bottom-1.5 sm:bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 sm:gap-2 rounded-full bg-black/55 px-2 sm:px-2.5 py-0.5 sm:py-1 backdrop-blur-sm border border-white/10">
             <div className="flex items-center gap-1.5">
               {activeSlides.map((s, idx) => (
                 <button
