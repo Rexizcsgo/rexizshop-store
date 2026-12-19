@@ -5587,7 +5587,12 @@ export default function AdminPage() {
                       <option value="">-- เลือกสินค้า --</option>
                       {flashAddForm.game === 'golden_spatula' &&
                         listings
-                          .filter((l) => l.game !== 'roblox' && l.status !== 'sold')
+                          .filter((l) => l.game !== 'roblox' && l.status === 'available')
+                          .sort((a, b) =>
+                            String(a.code || '').localeCompare(String(b.code || ''), undefined, {
+                              numeric: true,
+                            })
+                          )
                           .map((l) => (
                             <option key={l.code} value={l.code}>
                               {l.code} — {l.title} (฿{Number(l.price_cash || 0).toLocaleString('th-TH')})
@@ -5595,7 +5600,12 @@ export default function AdminPage() {
                           ))}
                       {flashAddForm.game === 'roblox' &&
                         listings
-                          .filter((l) => l.game === 'roblox' && l.status !== 'sold')
+                          .filter((l) => l.game === 'roblox' && l.status === 'available')
+                          .sort((a, b) =>
+                            String(a.code || '').localeCompare(String(b.code || ''), undefined, {
+                              numeric: true,
+                            })
+                          )
                           .map((l) => (
                             <option key={l.code} value={l.code}>
                               {l.code} — {l.title} (฿{Number(l.price_cash || 0).toLocaleString('th-TH')})

@@ -368,7 +368,7 @@ export default function FlashSaleSection({
           pct,
           useTimer,
           itemLive,
-          soldOut: forceSoldOut || item.status === 'sold',
+          soldOut: forceSoldOut || item.status !== 'available',
           onClick: () => onSelectGs?.(item),
         };
       }
@@ -392,7 +392,7 @@ export default function FlashSaleSection({
           pct,
           useTimer,
           itemLive,
-          soldOut: forceSoldOut || item.status === 'sold',
+          soldOut: forceSoldOut || item.status !== 'available',
           onClick: () => onSelectRoblox?.(item),
         };
       }
