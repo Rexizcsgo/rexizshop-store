@@ -14,6 +14,7 @@ import {
   Map,
 } from 'lucide-react';
 import { formatBaht, isInstallmentAllowed } from '../api.js';
+import { getFlashSaleDisplayPrice } from './FlashSaleSection.jsx';
 import LightboxModal from './LightboxModal.jsx';
 
 function getItemRarity(item) {
@@ -94,8 +95,13 @@ export default function GsDetailModal({
   const isReserved = listing.status === 'reserved';
   const isRoblox = listing.game === 'roblox';
   const canInstallment = !isRoblox && isInstallmentAllowed(listing, minInstallmentPrice);
-  const isFlashDiscount = false;
-  const displayPrice = listing.price_cash;
+  const flashPrice = getFlashSaleDisplayPrice(
+    flashSaleConfigRaw,
+    isRoblox ? 'roblox' : 'golden_spatula',
+    listing.code
+  );
+  const isFlashDiscount = Boolean(flashPrice && flashPrice < Number(listing.price_cash || 0));
+  const displayPrice = isFlashDiscount ? flashPrice : listing.price_cash;
 
   const images = listing.images || [];
   const chars = listing.counts?.characters || {};
@@ -206,8 +212,25 @@ export default function GsDetailModal({
                 <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-xs text-slate-400">
-                        {isFlashDiscount ? 'ราคา Flash Sale พิเศษ' : 'ราคาซื้อสด'}
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                        <span>{isFlashDiscount ? 'ราคา Flash Sale พิเศษ' : 'ราคาซื้อสด'}</span>
+                        {isFlashDiscount && Number(listing.price_cash) > Number(displayPrice) && (
+                          <span className="rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2.5 py-0.5 text-[10px] font-black text-white shadow">
+                            สินค้ากำลังลด{' '}
+                            {Math.min(
+                              99,
+                              Math.max(
+                                1,
+                                Math.round(
+                                  ((Number(listing.price_cash) - Number(displayPrice)) /
+                                    Number(listing.price_cash)) *
+                                    100
+                                )
+                              )
+                            )}
+                            %
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-baseline gap-2">
                         {isFlashDiscount && (

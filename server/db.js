@@ -340,19 +340,35 @@ const DEFAULT_SETTINGS = {
     note: '',
   }),
   flash_sale_json: JSON.stringify({
-    enabled: false,
+    enabled: true,
     title: 'FLASH SALE ดีลเดือดจำกัดเวลา',
     schedule_mode: 'daily',
     daily_start_time: '00:00',
-    daily_end_time: '02:00',
+    daily_end_time: '01:00',
+    daily_total_limit: 1,
     daily_limit_per_user: 1,
     starts_at: '',
     ends_at: '',
-    items: [],
+    items: [
+      {
+        id: 'fs-mythic-random-1',
+        game: 'tft_random',
+        ref_id: '',
+        custom_title: 'ไก่Mythic แบบสุ่มได้ของ100%',
+        custom_category: 'TFT Flash Sale',
+        orig_price: 9999,
+        sale_price: 1,
+        custom_image: '/flash-mythic-random.webp',
+        badge: 'สุ่ม 100%',
+        status: 'available',
+        stock_source_chibi_ids: [],
+      },
+    ],
   }),
   tft_customer_info_text:
-    '• ไอดีสะอาด ส่งข้อมูล id:password:reward อัตโนมัติทันทีในหน้า "ประวัติการสั่งซื้อ"\n• สามารถเปลี่ยนรหัสผ่านและผูกอีเมลของลูกค้าเองได้\n• รับประกันของตรงปก มีจิบิตามที่เลือก 100% หากมีปัญหาทักแชทแอดมินดูแลตลอดครับ',
-  tft_guide_text: '1. กดสั่งซื้อจิบิที่ต้องการ (ระบบตัดพอยต์และส่งข้อมูล id:password:reward ให้อัตโนมัติทันที)\n2. นำ ID และ Password ที่ได้รับไปล็อกอินเข้าเกม Riot / Teamfight Tactics\n3. ตรวจสอบของในคลัง และเปลี่ยนรหัสผ่าน/ผูกเมลให้เรียบร้อย\n4. สามารถดูประวัติข้อมูลที่ซื้อย้อนหลังได้ตลอดเวลาในหน้า "ประวัติการสั่งซื้อ"',
+    '• ไอดีช่องทาง Riot ไม่เคยผูกเมล์ ไม่ผ่านการเติม ไอดีสะอาดไม่โดนดึง 100%\n• Token 550 (ถ้าเหลือ 500 ให้เปิดแจ้งเตือนใน TFT Mobile)\n\nเงื่อนไขการเคลม\n• ต้องมีคลิปวิดีโอตั้งแต่เริ่มซื้อจนเข้าใช้งานได้สำเร็จ\n• ไม่มีคลิปวิดีโอ = ไม่รับเคลมไอดี\n• เมื่อเข้าใช้งานครั้งแรกสำเร็จและตรวจสอบแล้วว่าของครบถ้วน ถือว่าสิ้นสุดการรับประกันการเข้าสู่ระบบทันที\n\nการรับประกัน\n• หากเข้าสินค้าไม่ได้หรือได้รับสินค้าไม่ครบ สามารถแจ้งเคลมโดยใช้วิดีโอเป็นหลักฐาน\n• สินค้าทุกชิ้นรับประกัน 1 วัน หากพบปัญหาต้องแจ้งเคลมภายในระยะเวลาที่กำหนด',
+  tft_guide_text:
+    '1. กดสั่งซื้อจิบิที่ต้องการ อย่าลืมอัดวิดีโอก่อนสั่งซื้อ*\n2. ระบบจะทำการส่ง Format ข้อความ (ID:Pass:chibi) ที่ช่องทางประวัติการสั่งซื้อ\n3. กดที่ขวาบน > เลือกประวัติการสั่งซื้อ เพื่อเข้าไปดูไอดีที่ได้รับ\n4. จากนั้นเข้าเกมโดยใช้รหัสผ่านที่ได้จากทางร้าน',
   tft_guide_youtube_url: '',
   how_to_buy_gs_text: '1. เลือกไอดี Golden Spatula ที่ต้องการจากหน้า "สินค้าทั้งหมด" (สามารถค้นหาชื่อจิบิ, สนาม, หรือกรองระดับความแรร์ได้)\n2. กดปุ่ม "ติดต่อซื้อ / สอบถามไอดีนี้" ระบบจะคัดลอกรหัสไอดีและราคาให้อัตโนมัติ\n3. กดทักแชท Facebook ส่วนตัว (ตอบเร็วที่สุด) หรือ Fanpage REXIZSHOP แล้ววางข้อความส่งให้แอดมิน\n4. กรณีต้องการผ่อนชำระ: ดาวน์ขั้นต่ำ 30% ของราคาป้าย สามารถยื่นระยะเวลาผ่อนได้ และสามารถตรวจสอบตัวอย่างสัญญาผ่อนได้ก่อนตัดสินใจ',
   faq_items_json: JSON.stringify([
@@ -378,6 +394,55 @@ const insertSettingIfMissing = db.prepare(
 );
 for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
   insertSettingIfMissing.run(key, value);
+}
+
+// One-time migration (2026-12-20): apply new TFT warranty/claim text & ensure Mythic random Flash Sale item
+if (!db.prepare('SELECT value FROM settings WHERE key = ?').get('migrated_tft_info_flash_20261220_v2')) {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run('tft_customer_info_text', DEFAULT_SETTINGS.tft_customer_info_text);
+
+  const mythicItem = {
+    id: 'fs-mythic-random-1',
+    game: 'tft_random',
+    ref_id: '',
+    custom_title: 'ไก่Mythic แบบสุ่มได้ของ100%',
+    custom_category: 'TFT Flash Sale',
+    orig_price: 9999,
+    sale_price: 1,
+    custom_image: '/flash-mythic-random.webp',
+    badge: 'สุ่ม 100%',
+    status: 'available',
+    stock_source_chibi_ids: [],
+  };
+
+  const existingFs = db.prepare('SELECT value FROM settings WHERE key = ?').get('flash_sale_json');
+  let fsObj = null;
+  try {
+    fsObj = existingFs?.value ? JSON.parse(existingFs.value) : null;
+  } catch {
+    fsObj = null;
+  }
+  if (!fsObj || typeof fsObj !== 'object') {
+    fsObj = JSON.parse(DEFAULT_SETTINGS.flash_sale_json);
+  } else {
+    fsObj.enabled = true;
+    if (!Array.isArray(fsObj.items)) fsObj.items = [];
+    if (!fsObj.items.some((it) => it?.id === 'fs-mythic-random-1')) {
+      fsObj.items.unshift(mythicItem);
+    }
+  }
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run('flash_sale_json', JSON.stringify(fsObj));
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run('migrated_tft_info_flash_20261220_v2', '1');
+}
+
+// One-time migration (2026-12-20 v3): apply updated 4-step TFT guide text
+if (!db.prepare('SELECT value FROM settings WHERE key = ?').get('migrated_tft_guide_20261220_v3')) {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run('tft_guide_text', DEFAULT_SETTINGS.tft_guide_text);
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run('migrated_tft_guide_20261220_v3', '1');
 }
 
 // If we just auto-seeded on a fresh Railway Volume and DEFAULT_ADMIN_PASSWORD is set in env,

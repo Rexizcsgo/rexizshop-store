@@ -18,7 +18,7 @@ export default function WalletModal({
   if (!open || !user) return null;
 
   const tabs = [
-    { id: 'topup', label: 'เติมพอยต์', icon: Wallet },
+    { id: 'topup', label: 'เติมบาท', icon: Wallet },
     { id: 'topup_history', label: `ประวัติเติมเงิน (${transactions.length})`, icon: Clock },
     { id: 'buy_history', label: `ประวัติสั่งซื้อ (${orders.length})`, icon: ShoppingBag },
   ];
@@ -35,7 +35,7 @@ export default function WalletModal({
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2">
             <Wallet className="h-5 w-5 text-amber-400" />
-            <h3 className="font-display text-base font-bold text-white">กระเป๋าพอยต์ & ประวัติ</h3>
+            <h3 className="font-display text-base font-bold text-white">กระเป๋าบาท & ประวัติ</h3>
           </div>
           <button
             type="button"
@@ -78,14 +78,14 @@ export default function WalletModal({
             </div>
             <div className="mt-1 font-display text-3xl font-extrabold text-amber-300">
               {Number(user.points || 0).toLocaleString('th-TH')}{' '}
-              <span className="text-base font-semibold text-amber-200">พอยต์</span>
+              <span className="text-base font-semibold text-amber-200">บาท</span>
             </div>
           </div>
 
           {/* TAB 1: TOP-UP */}
           {activeTab === 'topup' && (
             <div className="space-y-2.5">
-              <div className="text-xs font-bold text-slate-300">เลือกช่องทางเติมพอยต์อัตโนมัติ</div>
+              <div className="text-xs font-bold text-slate-300">เลือกช่องทางเติมบาทอัตโนมัติ</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="rounded-xl border border-cyan-500/30 bg-slate-900/80 p-4 space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -96,7 +96,7 @@ export default function WalletModal({
                   </div>
                   <div className="font-display text-sm font-bold text-white">เช็กสลิปธนาคาร</div>
                   <div className="text-[11px] text-slate-400">
-                    โอนพร้อมเพย์ 0% • อัปโหลดสลิปรับพอยต์อัตโนมัติทันที
+                    โอนพร้อมเพย์ 0% • อัปโหลดสลิปรับบาทอัตโนมัติทันที
                   </div>
                 </div>
 
@@ -109,7 +109,7 @@ export default function WalletModal({
                   </div>
                   <div className="font-display text-sm font-bold text-white">ซองอั่งเปา TrueMoney</div>
                   <div className="text-[11px] text-slate-400">
-                    วางลิงก์ซองอั่งเปารับพอยต์อัตโนมัติทันที
+                    วางลิงก์ซองอั่งเปารับบาทอัตโนมัติทันที
                   </div>
                 </div>
               </div>
@@ -168,7 +168,7 @@ export default function WalletModal({
                         {ord.item_title}
                       </span>
                       <span className="font-display font-bold text-amber-300">
-                        -{Number(ord.price_points || 0).toLocaleString('th-TH')} พอยต์
+                        -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
                       </span>
                     </div>
                     {ord.delivery_note && (() => {

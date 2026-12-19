@@ -33,6 +33,13 @@ import TftDetailModal from '../components/TftDetailModal.jsx';
 import TftGuideModal from '../components/TftGuideModal.jsx';
 import RobloxSection, { parseRobloxConfig } from '../components/RobloxSection.jsx';
 import HomeBannerCarousel from '../components/HomeBannerCarousel.jsx';
+import FlashSaleSection, {
+  isItemInFlashSale,
+  parseFlashSaleConfig,
+  getFlashSalePhase,
+  getFlashSaleDisplayPrice,
+  buildTftRandomVirtualItems,
+} from '../components/FlashSaleSection.jsx';
 import RecentSalesSection from '../components/RecentSalesSection.jsx';
 import ContactModal from '../components/ContactModal.jsx';
 import AuthModal from '../components/AuthModal.jsx';
@@ -136,14 +143,21 @@ export default function StorefrontPage({
   useEffect(() => {
     const slug = (routeParams.slug || '').toLowerCase();
     if (!slug || activeTab !== 'tft') return;
-    const found = tftChibis.find((c) => slugifySeo(c.name) === slug);
+    const virtuals = buildTftRandomVirtualItems(
+      settings?.flash_sale_json,
+      tftChibis,
+      Number(settings?.flash_sale_used_today || 0)
+    );
+    const found =
+      virtuals.find((c) => slugifySeo(c.name) === slug) ||
+      tftChibis.find((c) => slugifySeo(c.name) === slug);
     if (found) {
       setSelectedTft(found);
       document.title = `${found.name} — ไอดี TFT Mythic Chibi | ${settings?.shop_name || 'REXIZSHOP'}`;
     } else if (!tftLoading && !tftShowAll) {
       setTftShowAll(true);
     }
-  }, [routeParams.slug, activeTab, tftChibis, tftLoading, tftShowAll, settings?.shop_name]);
+  }, [routeParams.slug, activeTab, tftChibis, tftLoading, tftShowAll, settings?.shop_name, settings?.flash_sale_json, settings?.flash_sale_used_today]);
 
   useEffect(() => {
     const code = (routeParams.code || '').toUpperCase();
@@ -386,9 +400,39 @@ export default function StorefrontPage({
             homeSlides = [];
           }
 
+          const fsCfg = parseFlashSaleConfig(settings?.flash_sale_json);
+          const fsPhase = getFlashSalePhase(fsCfg).phase;
+          const hasActiveFlashBox =
+            fsCfg.enabled &&
+            fsPhase !== 'expired' &&
+            fsPhase !== 'off' &&
+            (fsCfg.items || []).some((it) => it && it.status !== 'hidden');
+
           return (
           <section className="space-y-6">
-            <HomeBannerCarousel slides={homeSlides} />
+            {hasActiveFlashBox ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                <div className="lg:col-span-8">
+                  <HomeBannerCarousel slides={homeSlides} />
+                </div>
+                <div className="lg:col-span-4">
+                  <FlashSaleSection
+                    compact
+                    configRaw={settings?.flash_sale_json}
+                    flashUsedToday={Number(settings?.flash_sale_used_today || 0)}
+                    gsListings={gsListings}
+                    robloxListings={robloxListings}
+                    tftChibis={tftChibis}
+                    onSelectGs={(item) => setSelectedGs(item)}
+                    onSelectRoblox={(item) => setSelectedGs(item)}
+                    onSelectTft={(chibi) => setSelectedTft(chibi)}
+                    onContactCustom={openContact}
+                  />
+                </div>
+              </div>
+            ) : (
+              <HomeBannerCarousel slides={homeSlides} />
+            )}
 
             {/* Square App-Icon Game Service Cards (img2 style) */}
             <div className="space-y-3">
@@ -494,17 +538,49 @@ export default function StorefrontPage({
               };
 
               const pickTft = () => {
+                const inStock = tftChibis.filter((c) => c.in_stock && Number(c.stock_count || 0) > 0);
+                const pool = inStock.length > 0 ? inStock : tftChibis;
+                const byPriceDesc = (a, b) => Number(b.price_cash || 0) - Number(a.price_cash || 0);
+
+                // Keep selected recommended TFT items that are STILL in stock
+                const picked = [];
+                const pickedIds = new Set();
                 if (rec.tft_ids.length > 0) {
                   const want = new Set(rec.tft_ids.map((v) => String(v).toLowerCase().trim()));
-                  const matched = tftChibis.filter(
-                    (c) =>
+                  for (const c of pool) {
+                    if (
                       want.has(String(c.id).toLowerCase()) ||
                       want.has(String(c.name).toLowerCase())
-                  );
-                  if (matched.length > 0) return matched.slice(0, 4);
+                    ) {
+                      picked.push(c);
+                      pickedIds.add(c.id);
+                    }
+                  }
                 }
-                const inStock = tftChibis.filter((c) => c.in_stock && Number(c.stock_count || 0) > 0);
-                return (inStock.length > 0 ? inStock : tftChibis).slice(0, 4);
+
+                // If fewer than 4 (e.g. old picked item sold out), fill from remaining in-stock items (highest price first, random within same price tier)
+                if (picked.length < 4) {
+                  const remaining = pool.filter((c) => !pickedIds.has(c.id));
+                  // Deterministic daily-shuffled tie-breaker so items don't jump on every keystroke, while rotating when stock changes
+                  const daySeed = Math.floor(Date.now() / (1000 * 60 * 10));
+                  const hashScore = (str) => {
+                    let h = daySeed;
+                    for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+                    return h;
+                  };
+                  remaining.sort((a, b) => {
+                    const diff = Number(b.price_cash || 0) - Number(a.price_cash || 0);
+                    if (diff !== 0) return diff;
+                    return hashScore(String(a.id)) - hashScore(String(b.id));
+                  });
+                  for (const c of remaining) {
+                    if (picked.length >= 4) break;
+                    picked.push(c);
+                  }
+                }
+
+                // Always display the most expensive TFT item first
+                return picked.slice(0, 4).sort(byPriceDesc);
               };
 
               const pickRoblox = () => {
@@ -967,14 +1043,34 @@ export default function StorefrontPage({
               </div>
             ) : filteredAndSortedGs.length > 0 ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-                {filteredAndSortedGs.map((item) => (
-                  <GsListingCard
-                    key={item.id}
-                    listing={item}
-                    minInstallmentPrice={minInstallmentPrice}
-                    onSelect={handleOpenGsDetail}
-                  />
-                ))}
+                {[...filteredAndSortedGs]
+                  .sort((a, b) => {
+                    const af = isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', a.code) ? 1 : 0;
+                    const bf = isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', b.code) ? 1 : 0;
+                    return bf - af;
+                  })
+                  .map((item) => {
+                    const isFs = isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', item.code);
+                    return (
+                      <div key={item.id} className="relative h-full">
+                        {isFs && (
+                          <span className="pointer-events-none absolute -top-2 left-2 z-20 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2.5 py-0.5 text-[10px] font-black text-white shadow-lg shadow-rose-500/30">
+                            ⚡ FLASH SALE
+                          </span>
+                        )}
+                        <GsListingCard
+                          listing={item}
+                          minInstallmentPrice={minInstallmentPrice}
+                          flashSalePrice={getFlashSaleDisplayPrice(
+                            settings?.flash_sale_json,
+                            'golden_spatula',
+                            item.code
+                          )}
+                          onSelect={handleOpenGsDetail}
+                        />
+                      </div>
+                    );
+                  })}
               </div>
             ) : (
               <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/70 py-14 text-center text-sm text-slate-400">
@@ -1060,9 +1156,45 @@ export default function StorefrontPage({
               </div>
             ) : tftChibis.length > 0 ? (
               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5">
-                {tftChibis.map((chibi) => (
-                  <TftChibiCard key={chibi.id} chibi={chibi} onSelect={handleOpenTftDetail} />
+                {buildTftRandomVirtualItems(
+                  settings?.flash_sale_json,
+                  tftChibis,
+                  Number(settings?.flash_sale_used_today || 0)
+                ).map((vChibi) => (
+                  <div key={vChibi.id} className="relative h-full">
+                    <span className="pointer-events-none absolute -top-2 left-2 z-20 inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2 py-0.5 text-[9px] font-black text-white shadow-lg shadow-rose-500/30">
+                      ⚡ FLASH SALE
+                    </span>
+                    <TftChibiCard chibi={vChibi} onSelect={handleOpenTftDetail} />
+                  </div>
                 ))}
+                {[...tftChibis]
+                  .sort((a, b) => {
+                    const af = isItemInFlashSale(settings?.flash_sale_json, 'tft', a.id) ? 1 : 0;
+                    const bf = isItemInFlashSale(settings?.flash_sale_json, 'tft', b.id) ? 1 : 0;
+                    return bf - af;
+                  })
+                  .map((chibi) => {
+                    const isFs = isItemInFlashSale(settings?.flash_sale_json, 'tft', chibi.id);
+                    return (
+                      <div key={chibi.id} className="relative h-full">
+                        {isFs && (
+                          <span className="pointer-events-none absolute -top-2 left-2 z-20 inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2 py-0.5 text-[9px] font-black text-white shadow-lg shadow-rose-500/30">
+                            ⚡ FLASH SALE
+                          </span>
+                        )}
+                        <TftChibiCard
+                          chibi={chibi}
+                          flashSalePrice={getFlashSaleDisplayPrice(
+                            settings?.flash_sale_json,
+                            'tft',
+                            chibi.id
+                          )}
+                          onSelect={handleOpenTftDetail}
+                        />
+                      </div>
+                    );
+                  })}
               </div>
             ) : (
               <div className="rounded-2xl border border-slate-800/80 bg-[#0d1424]/70 py-12 text-center space-y-2">
@@ -1092,7 +1224,11 @@ export default function StorefrontPage({
           <RobloxSection
             settings={settings}
             initialService={initialRobloxService}
-            robloxListings={robloxListings}
+            robloxListings={[...robloxListings].sort((a, b) => {
+              const af = isItemInFlashSale(settings?.flash_sale_json, 'roblox', a.code) ? 1 : 0;
+              const bf = isItemInFlashSale(settings?.flash_sale_json, 'roblox', b.code) ? 1 : 0;
+              return bf - af;
+            })}
             loadingListings={robloxLoading}
             onSelectListing={handleOpenGsDetail}
             onContact={openContact}

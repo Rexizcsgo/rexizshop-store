@@ -21,7 +21,7 @@ const DEFAULT_PROMO_SLIDES = [
     type: 'promo',
     badge: 'Teamfight Tactics • อัตโนมัติ 24 ชม.',
     title: 'บริการขายไอดีเกม TFT Mythic Chibi',
-    subtitle: 'ซื้อด้วยพอยต์ รับรหัส id:password:reward ในประวัติการสั่งซื้อทันทีตลอด 24 ชั่วโมง',
+    subtitle: 'ซื้อด้วยบาท รับรหัส id:password:reward ในประวัติการสั่งซื้อทันทีตลอด 24 ชั่วโมง',
     cta: 'เลือกซื้อจิบิ TFT',
     link_url: '/tft',
     icon: TFT_ICON_URL,
@@ -136,85 +136,72 @@ export default function HomeBannerCarousel({ slides = [] }) {
   };
 
   return (
-    <div className="space-y-3">
-      {/* Main Carousel Stage (with subtle side previews on desktop) */}
-      <div className="relative flex items-center justify-center gap-3 overflow-hidden">
-        {activeSlides.length > 1 && (
-          <button
-            type="button"
-            onClick={() => setIndex((i) => (i - 1 + activeSlides.length) % activeSlides.length)}
-            className="hidden lg:block w-[16%] shrink-0 aspect-[16/7] overflow-hidden rounded-2xl border border-slate-800/80 opacity-40 hover:opacity-65 transition"
-            aria-label="สไลด์ก่อนหน้า"
-          >
-            {renderSlideCard(prevSlide, false)}
-          </button>
-        )}
-
-        <div
-          onClick={() => handleSlideClick(current)}
-          className={`relative w-full lg:w-[66%] aspect-[16/8] sm:aspect-[21/9] overflow-hidden rounded-2xl sm:rounded-3xl border border-slate-700/80 bg-[#0b1120] shadow-2xl ${
-            current.link_url ? 'cursor-pointer group' : ''
-          }`}
-        >
-          {renderSlideCard(current, true)}
-        </div>
-
-        {activeSlides.length > 1 && (
-          <button
-            type="button"
-            onClick={() => setIndex((i) => (i + 1) % activeSlides.length)}
-            className="hidden lg:block w-[16%] shrink-0 aspect-[16/7] overflow-hidden rounded-2xl border border-slate-800/80 opacity-40 hover:opacity-65 transition"
-            aria-label="สไลด์ถัดไป"
-          >
-            {renderSlideCard(nextSlide, false)}
-          </button>
-        )}
+    <div className="relative h-[210px] sm:h-[260px] lg:h-[300px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0b1120] shadow-xl group">
+      {/* Main Slide */}
+      <div
+        onClick={() => handleSlideClick(current)}
+        className={`h-full w-full ${current.link_url ? 'cursor-pointer' : ''}`}
+      >
+        {renderSlideCard(current, true)}
       </div>
 
-      {/* Controls Bar: <  dots  >  [pause] */}
+      {/* Left / Right Slide Arrows */}
       {activeSlides.length > 1 && (
-        <div className="flex items-center justify-center gap-3 text-slate-400">
+        <>
           <button
             type="button"
-            onClick={() => setIndex((i) => (i - 1 + activeSlides.length) % activeSlides.length)}
-            className="rounded-lg p-1 hover:bg-slate-800 hover:text-white transition"
-            aria-label="ก่อนหน้า"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIndex((i) => (i - 1 + activeSlides.length) % activeSlides.length);
+            }}
+            className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm border border-white/15 opacity-80 hover:opacity-100 hover:bg-black/80 transition"
+            aria-label="สไลด์ก่อนหน้า"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
-
-          <div className="flex items-center gap-1.5">
-            {activeSlides.map((s, idx) => (
-              <button
-                key={s.id || idx}
-                type="button"
-                onClick={() => setIndex(idx)}
-                className={`h-1.5 rounded-full transition-all ${
-                  idx === index ? 'w-6 bg-white' : 'w-1.5 bg-slate-600 hover:bg-slate-400'
-                }`}
-                aria-label={`สไลด์ที่ ${idx + 1}`}
-              />
-            ))}
-          </div>
-
           <button
             type="button"
-            onClick={() => setIndex((i) => (i + 1) % activeSlides.length)}
-            className="rounded-lg p-1 hover:bg-slate-800 hover:text-white transition"
-            aria-label="ถัดไป"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIndex((i) => (i + 1) % activeSlides.length);
+            }}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm border border-white/15 opacity-80 hover:opacity-100 hover:bg-black/80 transition"
+            aria-label="สไลด์ถัดไป"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setPaused((p) => !p)}
-            className="rounded-lg p-1 hover:bg-slate-800 hover:text-white transition"
-            aria-label={paused ? 'เล่นสไลด์อัตโนมัติ' : 'หยุดสไลด์ชั่วคราว'}
-          >
-            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          </button>
-        </div>
+          {/* Bottom Dots + Pause */}
+          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 rounded-full bg-black/55 px-2.5 py-1 backdrop-blur-sm border border-white/10">
+            <div className="flex items-center gap-1.5">
+              {activeSlides.map((s, idx) => (
+                <button
+                  key={s.id || idx}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIndex(idx);
+                  }}
+                  className={`h-1.5 rounded-full transition-all ${
+                    idx === index ? 'w-5 bg-white' : 'w-1.5 bg-slate-400/70 hover:bg-slate-200'
+                  }`}
+                  aria-label={`สไลด์ที่ ${idx + 1}`}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPaused((p) => !p);
+              }}
+              className="text-slate-300 hover:text-white transition"
+              aria-label={paused ? 'เล่นสไลด์อัตโนมัติ' : 'หยุดสไลด์ชั่วคราว'}
+            >
+              {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+            </button>
+          </div>
+        </>
       )}
     </div>
   );

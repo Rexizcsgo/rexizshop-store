@@ -251,13 +251,13 @@ export default function Navbar({
                 {/* Clean Wallet Balance Chip -> click to top-up */}
                 <Link
                   to="/account/topup"
-                  title="เติมพอยต์เข้ากระเป๋า"
+                  title="เติมบาทเข้ากระเป๋า"
                   className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-700/90 bg-slate-900/95 pl-2.5 pr-2 py-1.5 text-xs font-bold text-white transition hover:border-cyan-400/70 hover:bg-slate-800"
                 >
                   <Wallet className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
                   <span className="font-display tracking-tight text-slate-100">
                     {Number(user.points || 0).toLocaleString('th-TH')}
-                    <span className="ml-1 text-[10px] font-semibold text-cyan-300">พอยต์</span>
+                    <span className="ml-1 text-[10px] font-semibold text-cyan-300">บาท</span>
                   </span>
                   <span className="flex h-4 w-4 items-center justify-center rounded-full bg-cyan-500/20 text-cyan-300">
                     <PlusCircle className="h-3.5 w-3.5" />
@@ -298,7 +298,7 @@ export default function Navbar({
                           )}
                         </div>
                         <div className="mt-0.5 text-xs font-semibold text-cyan-300">
-                          ยอดคงเหลือ {Number(user.points || 0).toLocaleString('th-TH')} พอยต์
+                          ยอดคงเหลือ {Number(user.points || 0).toLocaleString('th-TH')} บาท
                         </div>
                       </div>
 
@@ -309,7 +309,7 @@ export default function Navbar({
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/15 transition"
                         >
                           <PlusCircle className="h-4 w-4" />
-                          เติมพอยต์ (สลิปธนาคาร 0%)
+                          เติมบาท (สลิปธนาคาร 0%)
                         </Link>
 
                         <Link

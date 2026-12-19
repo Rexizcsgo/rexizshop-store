@@ -164,11 +164,32 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'rexizshop-store', time: new Date().toISOString() });
 });
 
+function countFlashSaleOrdersToday(userId = null) {
+  const thToday = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const rows = userId
+    ? db
+        .prepare(
+          "SELECT created_at FROM orders WHERE user_id = ? AND status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
+        )
+        .all(userId)
+    : db
+        .prepare(
+          "SELECT created_at FROM orders WHERE status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
+        )
+        .all();
+  return rows.filter((o) => {
+    const d = new Date(o.created_at);
+    if (Number.isNaN(d.getTime())) return false;
+    return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10) === thToday;
+  }).length;
+}
+
 app.get('/api/public/settings', (_req, res) => {
   res.json({
     ...getPublicSettings(),
     turnstile_site_key: isTurnstileEnabled() ? process.env.TURNSTILE_SITE_KEY.trim() : '',
     slip_provider: getActiveSlipProvider(),
+    flash_sale_used_today: countFlashSaleOrdersToday(),
   });
 });
 
@@ -501,6 +522,164 @@ app.get('/api/public/recent-sales', (_req, res) => {
   }
 });
 
+app.post('/api/flash-sale/buy', requireUser, adminActionLimiter, (req, res) => {
+  const flashItemId = String(req.body?.flash_item_id || '').trim();
+  if (!flashItemId) {
+    return res.status(400).json({ error: 'กรุณาระบุรายการ Flash Sale ที่ต้องการซื้อ' });
+  }
+
+  let fsCfg = null;
+  try {
+    fsCfg = JSON.parse(getSetting('flash_sale_json', '{}') || '{}');
+  } catch {
+    fsCfg = null;
+  }
+  if (!fsCfg?.enabled || !Array.isArray(fsCfg.items)) {
+    return res.status(400).json({ error: 'ขณะนี้ยังไม่เปิดโปรโมชัน Flash Sale' });
+  }
+
+  const item = fsCfg.items.find((it) => String(it?.id || '') === flashItemId);
+  if (!item || item.game !== 'tft_random') {
+    return res.status(404).json({ error: 'ไม่พบรายการสินค้า Flash Sale นี้' });
+  }
+  if (item.status === 'hidden' || item.status === 'sold_out') {
+    return res.status(409).json({ error: 'ขออภัย สินค้ารายการนี้หมดหรือปิดการขายชั่วคราว' });
+  }
+
+  const useTimer = item.use_timer !== undefined ? Boolean(item.use_timer) : true;
+  const isLive = !useTimer || isFlashSaleLiveNow(fsCfg);
+  const origPrice = Math.round(Number(item.orig_price || 9999));
+  const salePrice = Math.round(Number(item.sale_price || 0));
+  const price = isLive && salePrice > 0 ? salePrice : origPrice;
+  if (!Number.isFinite(price) || price <= 0) {
+    return res.status(400).json({ error: 'ราคาสินค้าไม่ถูกต้อง กรุณาติดต่อแอดมิน' });
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (isLive) {
+      // 1. Global shop-wide daily quota (e.g. 1 ID/day total — first come, first served!)
+      const dailyTotalLimit = Math.max(0, Math.round(Number(fsCfg.daily_total_limit ?? 1)));
+      if (dailyTotalLimit > 0) {
+        const totalUsedToday = countFlashSaleOrdersToday();
+        if (totalUsedToday >= dailyTotalLimit) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({
+            error: 'ขออภัย สินค้าหมดแล้ว',
+          });
+        }
+      }
+
+      // 2. Per-user daily quota
+      const dailyLimit = Math.max(0, Math.round(Number(fsCfg.daily_limit_per_user ?? 1)));
+      if (dailyLimit > 0) {
+        const usedToday = countFlashSaleOrdersToday(req.user.id);
+        if (usedToday >= dailyLimit) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({
+            error: `คุณใช้สิทธิ์ซื้อราคา Flash Sale ครบกำหนดวันนี้แล้ว (จำกัด ${dailyLimit} สิทธิ์/คน/วัน)`,
+          });
+        }
+      }
+    }
+
+    const sourceIds = Array.isArray(item.stock_source_chibi_ids)
+      ? item.stock_source_chibi_ids.map((v) => String(v).trim()).filter(Boolean)
+      : [];
+
+    let stockItem;
+    if (sourceIds.length > 0) {
+      const placeholders = sourceIds.map(() => '?').join(',');
+      stockItem = db
+        .prepare(
+          `SELECT s.id, s.chibi_id, s.delivery_line, COALESCE(c.name, '') as chibi_name
+           FROM tft_stock_items s
+           LEFT JOIN tft_chibis c ON c.id = s.chibi_id
+           WHERE s.status = 'available' AND s.chibi_id IN (${placeholders})
+           ORDER BY RANDOM()
+           LIMIT 1`
+        )
+        .get(...sourceIds);
+    } else {
+      stockItem = db
+        .prepare(
+          `SELECT s.id, s.chibi_id, s.delivery_line, COALESCE(c.name, '') as chibi_name
+           FROM tft_stock_items s
+           LEFT JOIN tft_chibis c ON c.id = s.chibi_id
+           WHERE s.status = 'available'
+           ORDER BY RANDOM()
+           LIMIT 1`
+        )
+        .get();
+    }
+
+    if (!stockItem) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'ขออภัย สต็อกไอดีสำหรับรายการสุ่มนี้หมดแล้ว' });
+    }
+
+    const user = db.prepare('SELECT id, username, points FROM users WHERE id = ?').get(req.user.id);
+    if (!user) {
+      db.exec('ROLLBACK');
+      return res.status(401).json({ error: 'ไม่พบบัญชีผู้ใช้' });
+    }
+    if (user.points < price) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({
+        error: `ยอดเงินไม่เพียงพอ (ต้องใช้ ${price.toLocaleString('th-TH')} บาท แต่คุณมี ${user.points.toLocaleString('th-TH')} บาท)`,
+        insufficient_points: true,
+        required_points: price,
+        current_points: user.points,
+      });
+    }
+
+    const now = new Date().toISOString();
+    const remainingPoints = user.points - price;
+    db.prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?').run(
+      remainingPoints,
+      now,
+      user.id
+    );
+
+    const displayTitle = `${item.custom_title || 'ไก่Mythic แบบสุ่มได้ของ100%'} (${stockItem.chibi_name || 'TFT'})${
+      isLive ? ' [FLASH SALE]' : ''
+    }`;
+    const orderInfo = db
+      .prepare(
+        'INSERT INTO orders (user_id, item_code, item_title, price_points, status, delivery_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(user.id, 'TFT', displayTitle, price, 'completed', stockItem.delivery_line, now);
+    const orderId = Number(orderInfo.lastInsertRowid);
+
+    db.prepare(
+      "UPDATE tft_stock_items SET status = 'sold', sold_to_user_id = ?, order_id = ?, sold_at = ? WHERE id = ?"
+    ).run(user.id, orderId, now, stockItem.id);
+
+    db.prepare(
+      'INSERT INTO topup_transactions (user_id, method, amount, points_delta, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(user.id, 'purchase', price, -price, 'completed', `ซื้อ ${displayTitle}`, now);
+
+    db.exec('COMMIT');
+    recalculateTftStockCounts();
+
+    res.json({
+      ok: true,
+      order_id: orderId,
+      chibi_name: stockItem.chibi_name || item.custom_title || 'TFT Mythic Chibi',
+      price_points: price,
+      remaining_points: remainingPoints,
+      delivery_line: stockItem.delivery_line,
+    });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    res.status(500).json({ error: err.message || 'ทำรายการสั่งซื้อไม่สำเร็จ' });
+  }
+});
+
 app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
   const chibiId = String(req.body?.chibi_id || '').trim();
   if (!chibiId) {
@@ -522,25 +701,31 @@ app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
     let appliedFlashSale = false;
     try {
       const fsCfg = JSON.parse(getSetting('flash_sale_json', '{}') || '{}');
-      if (isFlashSaleLiveNow(fsCfg) && Array.isArray(fsCfg.items)) {
+      if (fsCfg?.enabled && Array.isArray(fsCfg.items)) {
         const match = fsCfg.items.find(
-          (it) => it?.game === 'tft' && String(it.ref_id) === String(chibi.id)
+          (it) =>
+            it?.status !== 'hidden' &&
+            it?.status !== 'sold_out' &&
+            it?.game === 'tft' &&
+            String(it.ref_id) === String(chibi.id)
         );
-        const sp = Math.round(Number(match?.sale_price || 0));
+        const matchUseTimer = match ? (match.use_timer !== undefined ? Boolean(match.use_timer) : true) : true;
+        const matchIsLive = match && (!matchUseTimer || isFlashSaleLiveNow(fsCfg));
+        const sp = matchIsLive ? Math.round(Number(match?.sale_price || 0)) : 0;
         if (Number.isFinite(sp) && sp > 0 && (effectivePrice <= 0 || sp < effectivePrice)) {
+          const dailyTotalLimit = Math.max(0, Math.round(Number(fsCfg.daily_total_limit ?? 1)));
+          if (dailyTotalLimit > 0) {
+            const totalUsedToday = countFlashSaleOrdersToday();
+            if (totalUsedToday >= dailyTotalLimit) {
+              db.exec('ROLLBACK');
+              return res.status(409).json({
+                error: 'ขออภัย สินค้าหมดแล้ว',
+              });
+            }
+          }
           const dailyLimit = Math.max(0, Math.round(Number(fsCfg.daily_limit_per_user ?? 1)));
           if (dailyLimit > 0) {
-            const thToday = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
-            const userFlashOrders = db
-              .prepare(
-                "SELECT created_at FROM orders WHERE user_id = ? AND status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
-              )
-              .all(req.user.id);
-            const usedToday = userFlashOrders.filter((o) => {
-              const d = new Date(o.created_at);
-              if (Number.isNaN(d.getTime())) return false;
-              return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10) === thToday;
-            }).length;
+            const usedToday = countFlashSaleOrdersToday(req.user.id);
             if (usedToday >= dailyLimit) {
               db.exec('ROLLBACK');
               return res.status(400).json({
@@ -581,7 +766,7 @@ app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
     if (user.points < price) {
       db.exec('ROLLBACK');
       return res.status(400).json({
-        error: `พอยต์ไม่เพียงพอ (ต้องใช้ ${price.toLocaleString('th-TH')} พอยต์ แต่คุณมี ${user.points.toLocaleString('th-TH')} พอยต์)`,
+        error: `บาทไม่เพียงพอ (ต้องใช้ ${price.toLocaleString('th-TH')} บาท แต่คุณมี ${user.points.toLocaleString('th-TH')} บาท)`,
         insufficient_points: true,
         required_points: price,
         current_points: user.points,
@@ -1009,7 +1194,7 @@ app.post(
           Math.round(slip.amount),
           pointsToAdd,
           'completed',
-          `เติมพอยต์ด้วยสลิปธนาคาร (${slip.provider.toUpperCase()})`,
+          `เติมบาทด้วยสลิปธนาคาร (${slip.provider.toUpperCase()})`,
           now
         );
         db.exec('COMMIT');
@@ -1068,7 +1253,7 @@ app.post('/api/topup/truemoney', requireUser, topupLimiter, async (req, res) => 
 
     const result = await redeemTrueMoneyVoucher(voucherUrl, shopPhone);
     if (result.points_credited <= 0) {
-      return res.status(400).json({ error: 'ยอดพอยต์หลังหักค่าธรรมเนียมต้องมากกว่า 0' });
+      return res.status(400).json({ error: 'ยอดบาทหลังหักค่าธรรมเนียมต้องมากกว่า 0' });
     }
 
     const now = new Date().toISOString();
@@ -1103,7 +1288,7 @@ app.post('/api/topup/truemoney', requireUser, topupLimiter, async (req, res) => 
         Math.round(result.amount_baht),
         result.points_credited,
         'completed',
-        `ซองอั่งเปา TrueMoney ฿${result.amount_baht} (หักค่าธรรมเนียม ${result.fee} พอยต์)`,
+        `ซองอั่งเปา TrueMoney ฿${result.amount_baht} (หักค่าธรรมเนียม ${result.fee} บาท)`,
         now
       );
       db.exec('COMMIT');
@@ -1303,14 +1488,34 @@ app.post(
           }
         }
 
-        const outName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.webp`;
-        const outPath = path.join(UPLOADS_DIR, outName);
+        const origExt = path.extname(file.originalname || '').toLowerCase();
+        const isGif = file.mimetype === 'image/gif' || origExt === '.gif';
+        let isAnimatedWebp = false;
+        if (!isGif && (file.mimetype === 'image/webp' || origExt === '.webp')) {
+          try {
+            const meta = await sharp(file.buffer, { animated: true }).metadata();
+            if ((meta.pages || 1) > 1) isAnimatedWebp = true;
+          } catch {
+            // fallback to normal sharp processing
+          }
+        }
 
-        await sharp(file.buffer)
-          .rotate()
-          .resize({ width: 1600, height: 2400, fit: 'inside', withoutEnlargement: true })
-          .webp({ quality: 84 })
-          .toFile(outPath);
+        let outName;
+        if (isGif) {
+          outName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.gif`;
+          fs.writeFileSync(path.join(UPLOADS_DIR, outName), file.buffer);
+        } else if (isAnimatedWebp) {
+          outName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.webp`;
+          fs.writeFileSync(path.join(UPLOADS_DIR, outName), file.buffer);
+        } else {
+          outName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.webp`;
+          const outPath = path.join(UPLOADS_DIR, outName);
+          await sharp(file.buffer)
+            .rotate()
+            .resize({ width: 1600, height: 2400, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 84 })
+            .toFile(outPath);
+        }
 
         const url = `/uploads/${outName}`;
         uploaded.push(url);
@@ -2129,10 +2334,10 @@ app.patch('/api/admin/users/:id/role', requireAdmin, adminActionLimiter, (req, r
 app.post('/api/admin/users/:id/points', requireAdmin, adminActionLimiter, (req, res) => {
   const userId = Number(req.params.id);
   const delta = parseInt(req.body?.delta, 10);
-  const note = String(req.body?.note || 'ปรับพอยต์โดยแอดมิน').trim();
+  const note = String(req.body?.note || 'ปรับบาทโดยแอดมิน').trim();
 
   if (!Number.isFinite(delta) || delta === 0) {
-    return res.status(400).json({ error: 'กรุณาระบุจำนวนพอยต์ที่ไม่ใช่ 0' });
+    return res.status(400).json({ error: 'กรุณาระบุจำนวนบาทที่ไม่ใช่ 0' });
   }
 
   const user = db.prepare('SELECT id, username, points FROM users WHERE id = ?').get(userId);
@@ -2140,7 +2345,7 @@ app.post('/api/admin/users/:id/points', requireAdmin, adminActionLimiter, (req, 
 
   const nextPoints = user.points + delta;
   if (nextPoints < 0) {
-    return res.status(400).json({ error: 'ยอดพอยต์ไม่สามารถติดลบได้' });
+    return res.status(400).json({ error: 'ยอดบาทไม่สามารถติดลบได้' });
   }
 
   const now = new Date().toISOString();
@@ -2250,7 +2455,7 @@ app.patch('/api/admin/tft/chibis/:id', requireAdmin, adminActionLimiter, (req, r
     } else {
       const n = Math.round(Number(b.price_cash));
       if (!Number.isFinite(n) || n < 100) {
-        return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 พอยต์' });
+        return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 บาท' });
       }
       priceCash = n;
     }
@@ -2278,7 +2483,7 @@ app.post('/api/admin/tft/chibis/bulk-price', requireAdmin, adminActionLimiter, (
       if (u.price_cash !== '' && u.price_cash !== null && u.price_cash !== undefined) {
         const p = Math.round(Number(u.price_cash));
         if (!Number.isFinite(p) || p < 100) {
-          return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 พอยต์ทุกรายการ' });
+          return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 บาททุกรายการ' });
         }
       }
     }
@@ -2306,7 +2511,7 @@ app.post('/api/admin/tft/chibis/bulk-price', requireAdmin, adminActionLimiter, (
 
   const parsed = Math.round(Number(price_cash));
   if (!Number.isFinite(parsed) || parsed < 100) {
-    return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 พอยต์' });
+    return res.status(400).json({ error: 'ราคาขั้นต่ำสำหรับ TFT คือ 100 บาท' });
   }
 
   let info;
@@ -2934,7 +3139,7 @@ const SEO_ROUTES = {
   },
   '/tft': {
     title: 'ไอดีเกม TFT (Teamfight Tactics) ระบบอัตโนมัติ 24 ชม. | REXIZSHOP',
-    desc: 'ซื้อไอดีเกม TFT (Teamfight Tactics) Mythic Chibi ด้วยพอยต์ รับรหัส id:password:reward อัตโนมัติทันทีตลอด 24 ชม.',
+    desc: 'ซื้อไอดีเกม TFT (Teamfight Tactics) Mythic Chibi ด้วยบาท รับรหัส id:password:reward อัตโนมัติทันทีตลอด 24 ชม.',
   },
   '/roblox': {
     title: 'Roblox บริการขายไอดี, เติมโรบัค, กดเกมพาส | REXIZSHOP',
@@ -2970,11 +3175,11 @@ const SEO_ROUTES = {
   },
   '/how-to-buy': {
     title: 'วิธีการสั่งซื้อ & ใช้งานระบบ | REXIZSHOP',
-    desc: 'ขั้นตอนการสั่งซื้อไอดี Golden Spatula, การเติมพอยต์ซื้อ TFT อัตโนมัติ และตัวอย่างสัญญาผ่อนชำระ',
+    desc: 'ขั้นตอนการสั่งซื้อไอดี Golden Spatula, การเติมบาทซื้อ TFT อัตโนมัติ และตัวอย่างสัญญาผ่อนชำระ',
   },
   '/tos': {
     title: 'ข้อกำหนดและเงื่อนไขการใช้บริการ (ToS) | REXIZSHOP',
-    desc: 'ข้อกำหนดและเงื่อนไขการใช้บริการเว็บไซต์ REXIZSHOP (rexiz.net) ระบบพอยต์ การสั่งซื้อไอดีเกม และสัญญาผ่อนชำระ',
+    desc: 'ข้อกำหนดและเงื่อนไขการใช้บริการเว็บไซต์ REXIZSHOP (rexiz.net) ระบบบาท การสั่งซื้อไอดีเกม และสัญญาผ่อนชำระ',
   },
   '/terms': {
     title: 'ข้อกำหนดและเงื่อนไขการใช้บริการ (ToS) | REXIZSHOP',
@@ -2986,7 +3191,7 @@ const SEO_ROUTES = {
   },
   '/refund': {
     title: 'นโยบายการคืนสินค้าและคืนเงิน | REXIZSHOP',
-    desc: 'นโยบายการคืนสินค้าดิจิทัล การคืนพอยต์ และการคืนเงินของร้าน REXIZSHOP (rexiz.net)',
+    desc: 'นโยบายการคืนสินค้าดิจิทัล การคืนบาท และการคืนเงินของร้าน REXIZSHOP (rexiz.net)',
   },
 };
 
@@ -3027,7 +3232,7 @@ function resolveDynamicSeoMeta(cleanPath, origin) {
     const chibis = db.prepare('SELECT name, avatar_url, price_cash, stock_count, in_stock FROM tft_chibis').all();
     const found = chibis.find((c) => slugifySeo(c.name) === slug);
     if (found) {
-      const priceTxt = found.price_cash ? `ราคา ${Number(found.price_cash).toLocaleString('th-TH')} พอยต์` : 'สอบถามราคา';
+      const priceTxt = found.price_cash ? `ราคา ${Number(found.price_cash).toLocaleString('th-TH')} บาท` : 'สอบถามราคา';
       const stockTxt = found.in_stock && found.stock_count > 0 ? `พร้อมส่งทันที (${found.stock_count} ไอดี)` : 'สินค้าหมดชั่วคราว';
       return {
         title: `${found.name} — ไอดี TFT Mythic Chibi | REXIZSHOP`,

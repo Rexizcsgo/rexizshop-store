@@ -49,6 +49,7 @@ import {
   getYoutubeEmbedUrl,
 } from '../api.js';
 import { parseRobloxConfig } from '../components/RobloxSection.jsx';
+import { parseFlashSaleConfig } from '../components/FlashSaleSection.jsx';
 import RichPostContent from '../components/RichPostContent.jsx';
 
 const EMPTY_FORM = {
@@ -272,7 +273,8 @@ export default function AdminPage() {
     title: 'FLASH SALE ดีลเดือดจำกัดเวลา',
     schedule_mode: 'daily',
     daily_start_time: '00:00',
-    daily_end_time: '02:00',
+    daily_end_time: '01:00',
+    daily_total_limit: 1,
     daily_limit_per_user: 1,
     starts_at: '',
     ends_at: '',
@@ -378,6 +380,7 @@ export default function AdminPage() {
       } catch {
         setTftCostCfg({ rentals: [], extra_signup_total: '', signup_cost_per_id: '', note: '' });
       }
+      setFlashSaleCfg(parseFlashSaleConfig(setData?.flash_sale_json));
       const chibisList = tftData.chibis || [];
       setTftChibisAdmin(chibisList);
       setTftPriceMap((prev) => {
@@ -752,15 +755,65 @@ export default function AdminPage() {
     }
   };
 
+  const handleUpdateFlashItem = (idx, patch) => {
+    setFlashSaleCfg((prev) => ({
+      ...prev,
+      items: (prev.items || []).map((it, i) => (i === idx ? { ...it, ...patch } : it)),
+    }));
+  };
+
+  const handleToggleFlashItemSourceChibi = (idx, chibiId) => {
+    setFlashSaleCfg((prev) => ({
+      ...prev,
+      items: (prev.items || []).map((it, i) => {
+        if (i !== idx) return it;
+        const cur = Array.isArray(it.stock_source_chibi_ids) ? it.stock_source_chibi_ids : [];
+        const next = cur.includes(chibiId)
+          ? cur.filter((x) => x !== chibiId)
+          : [...cur, chibiId];
+        return { ...it, stock_source_chibi_ids: next };
+      }),
+    }));
+  };
+
+  const handleUploadFlashExistingItemImg = async (idx, e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingFlashImg(true);
+    try {
+      const res = await api.uploadImages([file]);
+      const urls = res.images || res.urls || [];
+      if (urls[0]) {
+        const nextCfg = {
+          ...flashSaleCfg,
+          items: (flashSaleCfg.items || []).map((it, i) =>
+            i === idx ? { ...it, custom_image: urls[0] } : it
+          ),
+        };
+        setFlashSaleCfg(nextCfg);
+        const updated = await api.saveAdminSettings({
+          flash_sale_json: JSON.stringify(nextCfg),
+        });
+        setSettings(updated);
+        showToast('อัปโหลดและบันทึกรูป Flash Sale เรียบร้อย');
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setUploadingFlashImg(false);
+      e.target.value = '';
+    }
+  };
+
   const handleAddFlashSaleItem = () => {
     const sp = Math.max(0, Number(flashAddForm.sale_price) || 0);
     if (sp <= 0) {
       showToast('กรุณากรอกราคา Flash Sale ที่มากกว่า 0', 'error');
       return;
     }
-    if (flashAddForm.game === 'custom') {
+    if (flashAddForm.game === 'custom' || flashAddForm.game === 'tft_random') {
       if (!String(flashAddForm.custom_title || '').trim()) {
-        showToast('กรุณากรอกชื่อสินค้าใหม่ก่อน', 'error');
+        showToast('กรุณากรอกชื่อสินค้าก่อน', 'error');
         return;
       }
       setFlashSaleCfg((prev) => ({
@@ -768,15 +821,23 @@ export default function AdminPage() {
         items: [
           ...(prev.items || []),
           {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            game: 'custom',
+            id: `fs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            game: flashAddForm.game,
             ref_id: '',
             custom_title: String(flashAddForm.custom_title || '').trim(),
-            custom_category: String(flashAddForm.custom_category || 'ดีลพิเศษ').trim(),
-            orig_price: Math.max(0, Number(flashAddForm.orig_price) || 0),
+            custom_category:
+              flashAddForm.game === 'tft_random'
+                ? 'TFT Flash Sale'
+                : String(flashAddForm.custom_category || 'ดีลพิเศษ').trim(),
+            orig_price: Math.max(0, Number(flashAddForm.orig_price) || 9999),
             sale_price: sp,
-            custom_image: String(flashAddForm.custom_image || '').trim(),
+            custom_image:
+              String(flashAddForm.custom_image || '').trim() ||
+              (flashAddForm.game === 'tft_random' ? '/flash-mythic-random.webp' : ''),
             badge: String(flashAddForm.badge || '').trim(),
+            status: 'available',
+            use_timer: flashAddForm.game === 'tft_random',
+            stock_source_chibi_ids: [],
           },
         ],
       }));
@@ -800,11 +861,13 @@ export default function AdminPage() {
       items: [
         ...(prev.items || []),
         {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `fs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           game: flashAddForm.game,
           ref_id: flashAddForm.ref_id,
           sale_price: sp,
           badge: String(flashAddForm.badge || '').trim(),
+          status: 'available',
+          use_timer: false,
         },
       ],
     }));
@@ -1223,15 +1286,15 @@ export default function AdminPage() {
   const handleAdjustPoints = async (userId) => {
     const delta = parseInt(pointsDeltaMap[userId], 10);
     if (!Number.isFinite(delta) || delta === 0) {
-      showToast('กรุณากรอกจำนวนพอยต์ (+ หรือ - เช่น 100 หรือ -50)', 'error');
+      showToast('กรุณากรอกจำนวนบาท (+ หรือ - เช่น 100 หรือ -50)', 'error');
       return;
     }
     setAdjustingUserId(userId);
     try {
-      await api.adjustUserPoints(userId, delta, pointsNoteMap[userId] || 'ปรับพอยต์โดยแอดมิน');
+      await api.adjustUserPoints(userId, delta, pointsNoteMap[userId] || 'ปรับบาทโดยแอดมิน');
       setPointsDeltaMap((p) => ({ ...p, [userId]: '' }));
       setPointsNoteMap((p) => ({ ...p, [userId]: '' }));
-      showToast(`ปรับพอยต์ ${delta > 0 ? `+${delta}` : delta} เรียบร้อย`);
+      showToast(`ปรับบาท ${delta > 0 ? `+${delta}` : delta} เรียบร้อย`);
       await loadDashboardData();
     } catch (err) {
       showToast(err.message, 'error');
@@ -1671,7 +1734,7 @@ export default function AdminPage() {
       if (nextStr !== '') {
         const num = Number(nextStr);
         if (!Number.isFinite(num) || num < 100) {
-          showToast(`ราคาของ "${c.name}" ต้องไม่ต่ำกว่า 100 พอยต์`, 'error');
+          showToast(`ราคาของ "${c.name}" ต้องไม่ต่ำกว่า 100 บาท`, 'error');
           return;
         }
         changed.push({ id: c.id, price_cash: Math.round(num) });
@@ -3683,8 +3746,8 @@ export default function AdminPage() {
 
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="relative">
-                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-500">
-                            P
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                            ฿
                           </span>
                           <input
                             type="number"
@@ -4431,7 +4494,7 @@ export default function AdminPage() {
                       required
                       value={postForm.title}
                       onChange={(e) => setPostForm({ ...postForm, title: e.target.value })}
-                      placeholder="เช่น กิจกรรมแจกพอยต์ฟรี / วิธีเปลี่ยนรหัสผ่าน Riot อย่างปลอดภัย"
+                      placeholder="เช่น กิจกรรมแจกบาทฟรี / วิธีเปลี่ยนรหัสผ่าน Riot อย่างปลอดภัย"
                       className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white outline-none focus:border-cyan-400"
                     />
                   </div>
@@ -4465,7 +4528,7 @@ export default function AdminPage() {
                             meta: { ...(postForm.meta || {}), reward: e.target.value },
                           })
                         }
-                        placeholder="รางวัล เช่น พอยต์ 500 / ไอดีฟรี"
+                        placeholder="รางวัล เช่น บาท 500 / ไอดีฟรี"
                         className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
                       />
                       <input
@@ -4954,7 +5017,7 @@ export default function AdminPage() {
                   จัดการสมาชิก / Role Manager &amp; ประวัติ ({usersList.length} บัญชี)
                 </h2>
                 <p className="text-xs text-slate-400">
-                  กำหนดสิทธิ์ Admin / Staff / User, ปรับพอยต์, แก้ชื่อผู้ใช้/รหัสผ่าน และเช็กประวัติการสั่งซื้อ &amp; เติมเงินของสมาชิกทุกคน
+                  กำหนดสิทธิ์ Admin / Staff / User, ปรับบาท, แก้ชื่อผู้ใช้/รหัสผ่าน และเช็กประวัติการสั่งซื้อ &amp; เติมเงินของสมาชิกทุกคน
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -5007,7 +5070,7 @@ export default function AdminPage() {
                             {u.role || 'user'}
                           </span>
                           <span className="rounded-lg bg-amber-400/15 px-2.5 py-0.5 font-display text-xs font-bold text-amber-300 border border-amber-400/30">
-                            {Number(u.points || 0).toLocaleString('th-TH')} พอยต์
+                            {Number(u.points || 0).toLocaleString('th-TH')} บาท
                           </span>
                         </div>
                         <div className="mt-1 text-[11px] text-slate-400">
@@ -5081,7 +5144,7 @@ export default function AdminPage() {
                         className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
                       >
                         {adjustingUserId === u.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        ปรับพอยต์
+                        ปรับบาท
                       </button>
                     </div>
                   </div>
@@ -5107,7 +5170,7 @@ export default function AdminPage() {
                           จัดการบัญชี: {selectedUserModal.user?.username}
                         </h3>
                         <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-xs font-bold text-amber-300 border border-amber-400/30">
-                          {Number(selectedUserModal.user?.points || 0).toLocaleString('th-TH')} พอยต์
+                          {Number(selectedUserModal.user?.points || 0).toLocaleString('th-TH')} บาท
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-400">
@@ -5237,7 +5300,7 @@ export default function AdminPage() {
                                   {ord.item_title}
                                 </span>
                                 <span className="font-display text-xs font-bold text-amber-300">
-                                  -{Number(ord.price_points || 0).toLocaleString('th-TH')} พอยต์
+                                  -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
                                 </span>
                               </div>
                               {ord.delivery_note && (
@@ -5254,7 +5317,7 @@ export default function AdminPage() {
                       )
                     ) : selectedUserModal.transactions?.length === 0 ? (
                       <div className="py-10 text-center text-xs text-slate-400">
-                        สมาชิกคนนี้ยังไม่มีประวัติการเติมเงินหรือปรับพอยต์
+                        สมาชิกคนนี้ยังไม่มีประวัติการเติมเงินหรือปรับบาท
                       </div>
                     ) : (
                       <div className="space-y-2">
@@ -5278,7 +5341,7 @@ export default function AdminPage() {
                               }`}
                             >
                               {tx.points_delta >= 0 ? '+' : ''}
-                              {Number(tx.points_delta || 0).toLocaleString('th-TH')} พอยต์
+                              {Number(tx.points_delta || 0).toLocaleString('th-TH')} บาท
                             </span>
                           </div>
                         ))}
@@ -5295,6 +5358,494 @@ export default function AdminPage() {
         {/* ==================== TAB 5: SHOP SETTINGS ==================== */}
         {tab === 'settings' && (
           <div className="space-y-6 max-w-3xl mx-auto">
+            {/* Flash Sale Manager (Hero Right-of-Slider + Category Top-Left) */}
+            <div className="rounded-2xl border border-amber-400/40 bg-[#0e1526] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                    <Zap className="h-5 w-5 text-amber-300" />
+                    Flash Sale หน้าแรก ({flashSaleCfg.items?.length || 0} รายการ)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    แสดงข้างขวา Slider หน้าแรกพร้อม Countdown นับถอยหลัง • ดึงสินค้าจาก TFT / Golden Spatula / Roblox หรือสร้างกล่องสุ่ม TFT ดึงสต็อกจากจิบิที่เลือกได้
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-white">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(flashSaleCfg.enabled)}
+                      onChange={(e) =>
+                        setFlashSaleCfg((p) => ({ ...p, enabled: e.target.checked }))
+                      }
+                      className="accent-amber-400"
+                    />
+                    เปิดแสดง Flash Sale
+                  </label>
+                  <button
+                    type="button"
+                    disabled={savingFlashSale}
+                    onClick={handleSaveFlashSale}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                  >
+                    {savingFlashSale ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+                    บันทึก Flash Sale
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-400">
+                    หัวข้อ Flash Sale
+                  </label>
+                  <input
+                    type="text"
+                    value={flashSaleCfg.title || ''}
+                    onChange={(e) =>
+                      setFlashSaleCfg((p) => ({ ...p, title: e.target.value }))
+                    }
+                    placeholder="FLASH SALE ดีลเดือดจำกัดเวลา"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-cyan-300">
+                    รูปแบบเวลาลดราคา
+                  </label>
+                  <select
+                    value={flashSaleCfg.schedule_mode || 'daily'}
+                    onChange={(e) =>
+                      setFlashSaleCfg((p) => ({ ...p, schedule_mode: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                  >
+                    <option value="daily">ลดทุกวันตามช่วงเวลา (เช่น 00:00)</option>
+                    <option value="once">ระบุวันเวลาเฉพาะรอบ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-rose-300">
+                    จำกัดรวมทั้งร้าน/วัน (ใครทันคนแรกได้)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={flashSaleCfg.daily_total_limit ?? 1}
+                    onChange={(e) =>
+                      setFlashSaleCfg((p) => ({
+                        ...p,
+                        daily_total_limit: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full rounded-xl border border-rose-500/40 bg-slate-900 px-3 py-2 text-xs font-extrabold text-rose-200"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-amber-300">
+                    จำกัดต่อคน/วัน (0 = ไม่จำกัด)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={flashSaleCfg.daily_limit_per_user ?? 1}
+                    onChange={(e) =>
+                      setFlashSaleCfg((p) => ({
+                        ...p,
+                        daily_limit_per_user: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-amber-200"
+                  />
+                </div>
+              </div>
+
+              {(flashSaleCfg.schedule_mode || 'daily') === 'daily' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-cyan-200">
+                      เวลาเริ่มลดทุกวัน (เวลาไทย เช่น 00:00 = เที่ยงคืน)
+                    </label>
+                    <input
+                      type="time"
+                      value={flashSaleCfg.daily_start_time || '00:00'}
+                      onChange={(e) =>
+                        setFlashSaleCfg((p) => ({ ...p, daily_start_time: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-amber-200">
+                      เวลาสิ้นสุดทุกวัน (เช่น 01:00 = ลด 1 ชั่วโมง)
+                    </label>
+                    <input
+                      type="time"
+                      value={flashSaleCfg.daily_end_time || '01:00'}
+                      onChange={(e) =>
+                        setFlashSaleCfg((p) => ({ ...p, daily_end_time: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-cyan-300">
+                      วันเวลาเริ่มลดราคา
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={flashSaleCfg.starts_at ? String(flashSaleCfg.starts_at).slice(0, 16) : ''}
+                      onChange={(e) =>
+                        setFlashSaleCfg((p) => ({ ...p, starts_at: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-amber-300">
+                      วันเวลาสิ้นสุด (ปล่อยว่าง = ไม่จำกัดเวลา)
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={flashSaleCfg.ends_at ? String(flashSaleCfg.ends_at).slice(0, 16) : ''}
+                      onChange={(e) =>
+                        setFlashSaleCfg((p) => ({ ...p, ends_at: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Add Item Row */}
+              <div className="rounded-xl border border-slate-800 bg-[#080c14] p-3 space-y-2.5">
+                <div className="text-xs font-bold text-amber-200">
+                  + เพิ่มสินค้าเข้า Flash Sale (ดึงจาก TFT / Golden Spatula / Roblox หรือสร้างกล่องสุ่ม TFT)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <select
+                    value={flashAddForm.game}
+                    onChange={(e) =>
+                      setFlashAddForm({
+                        game: e.target.value,
+                        ref_id: '',
+                        sale_price: e.target.value === 'tft_random' ? '1' : '',
+                        badge: e.target.value === 'tft_random' ? 'สุ่ม 100%' : '',
+                        custom_title:
+                          e.target.value === 'tft_random' ? 'ไก่Mythic แบบสุ่มได้ของ100%' : '',
+                        custom_category:
+                          e.target.value === 'tft_random' ? 'TFT Flash Sale' : 'ดีลพิเศษ',
+                        orig_price: e.target.value === 'tft_random' ? '9999' : '',
+                        custom_image:
+                          e.target.value === 'tft_random' ? '/flash-mythic-random.webp' : '',
+                      })
+                    }
+                    className="sm:col-span-3 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-bold text-white"
+                  >
+                    <option value="tft_random">TFT สุ่มสต็อก (ดึงจากจิบิอื่น)</option>
+                    <option value="tft">TFT Chibi (รายตัว)</option>
+                    <option value="golden_spatula">Golden Spatula</option>
+                    <option value="roblox">Roblox</option>
+                    <option value="custom">+ สินค้าใหม่ (Custom)</option>
+                  </select>
+
+                  {flashAddForm.game === 'custom' || flashAddForm.game === 'tft_random' ? (
+                    <>
+                      <input
+                        type="text"
+                        value={flashAddForm.custom_title}
+                        onChange={(e) =>
+                          setFlashAddForm((p) => ({ ...p, custom_title: e.target.value }))
+                        }
+                        placeholder="ชื่อสินค้า เช่น ไก่Mythic แบบสุ่มได้ของ100%"
+                        className="sm:col-span-4 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        value={flashAddForm.orig_price}
+                        onChange={(e) =>
+                          setFlashAddForm((p) => ({ ...p, orig_price: e.target.value }))
+                        }
+                        placeholder="ราคาปกติ (9999)"
+                        className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
+                      />
+                    </>
+                  ) : (
+                    <select
+                      value={flashAddForm.ref_id}
+                      onChange={(e) => setFlashAddForm((p) => ({ ...p, ref_id: e.target.value }))}
+                      className="sm:col-span-4 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
+                    >
+                      <option value="">-- เลือกสินค้า --</option>
+                      {flashAddForm.game === 'golden_spatula' &&
+                        listings
+                          .filter((l) => l.game !== 'roblox' && l.status !== 'sold')
+                          .map((l) => (
+                            <option key={l.code} value={l.code}>
+                              {l.code} — {l.title} (฿{Number(l.price_cash || 0).toLocaleString('th-TH')})
+                            </option>
+                          ))}
+                      {flashAddForm.game === 'roblox' &&
+                        listings
+                          .filter((l) => l.game === 'roblox' && l.status !== 'sold')
+                          .map((l) => (
+                            <option key={l.code} value={l.code}>
+                              {l.code} — {l.title} (฿{Number(l.price_cash || 0).toLocaleString('th-TH')})
+                            </option>
+                          ))}
+                      {flashAddForm.game === 'tft' &&
+                        tftChibisAdmin
+                          .filter((c) => c.in_stock)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.stock_count} ชิ้น • ฿{c.price_cash || 0})
+                            </option>
+                          ))}
+                    </select>
+                  )}
+
+                  <input
+                    type="number"
+                    min="1"
+                    value={flashAddForm.sale_price}
+                    onChange={(e) => setFlashAddForm((p) => ({ ...p, sale_price: e.target.value }))}
+                    placeholder="ราคาลด (บาท)"
+                    className="sm:col-span-3 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddFlashSaleItem}
+                    className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-400"
+                    title="เพิ่มรายการ"
+                  >
+                    <Plus className="h-4 w-4" />
+                    เพิ่ม
+                  </button>
+                </div>
+
+                {(flashAddForm.game === 'custom' || flashAddForm.game === 'tft_random') && (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={flashAddForm.custom_image}
+                      onChange={(e) =>
+                        setFlashAddForm((p) => ({ ...p, custom_image: e.target.value }))
+                      }
+                      placeholder="URL รูปภาพ (หรือกดปุ่มอัปโหลด)"
+                      className="sm:col-span-9 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                    />
+                    <label className="sm:col-span-3 inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25">
+                      {uploadingFlashImg ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      อัปโหลดรูป
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadFlashCustomImg}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Editable Current Flash Sale Items */}
+              {(flashSaleCfg.items || []).length > 0 && (
+                <div className="space-y-3">
+                  {flashSaleCfg.items.map((it, idx) => {
+                    const defaultLabel =
+                      it.game === 'tft'
+                        ? tftChibisAdmin.find((c) => String(c.id) === String(it.ref_id))?.name || it.ref_id
+                        : it.ref_id || it.custom_title || 'สินค้า Flash Sale';
+                    const selectedSources = Array.isArray(it.stock_source_chibi_ids)
+                      ? it.stock_source_chibi_ids
+                      : [];
+                    return (
+                      <div
+                        key={it.id || idx}
+                        className="rounded-xl border border-slate-800 bg-[#080c14] p-3.5 space-y-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {it.custom_image && (
+                              <img
+                                src={it.custom_image}
+                                alt=""
+                                className="h-10 w-10 rounded-lg object-cover border border-slate-700 shrink-0"
+                              />
+                            )}
+                            <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 border border-amber-400/30 shrink-0">
+                              {it.game === 'tft_random'
+                                ? 'TFT สุ่มสต็อก'
+                                : it.game === 'golden_spatula'
+                                ? 'GS'
+                                : it.game === 'tft'
+                                ? 'TFT'
+                                : it.game === 'custom'
+                                ? 'CUSTOM'
+                                : 'Roblox'}
+                            </span>
+                            <span className="font-bold text-white truncate">
+                              {it.custom_title || defaultLabel}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[11px] font-bold text-cyan-200">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  typeof it.use_timer === 'boolean'
+                                    ? it.use_timer
+                                    : it.game === 'tft_random'
+                                }
+                                onChange={(e) =>
+                                  handleUpdateFlashItem(idx, { use_timer: e.target.checked })
+                                }
+                                className="accent-cyan-400"
+                              />
+                              ใช้ Timer นับถอยหลัง
+                            </label>
+                            <select
+                              value={it.status || 'available'}
+                              onChange={(e) => handleUpdateFlashItem(idx, { status: e.target.value })}
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-bold text-emerald-300"
+                            >
+                              <option value="available">พร้อมขาย</option>
+                              <option value="sold_out">หมดชั่วคราว</option>
+                              <option value="hidden">ซ่อนรายการ</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFlashSaleCfg((p) => ({
+                                  ...p,
+                                  items: p.items.filter((_, i) => i !== idx),
+                                }))
+                              }
+                              className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
+                              title="ลบรายการ"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Inline Editable Fields: Title, Orig Price, Sale Price, Image */}
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                          <input
+                            type="text"
+                            value={it.custom_title ?? ''}
+                            onChange={(e) =>
+                              handleUpdateFlashItem(idx, { custom_title: e.target.value })
+                            }
+                            placeholder={`ชื่อแสดงผล (ค่าเดิม: ${defaultLabel})`}
+                            className="sm:col-span-5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          {(it.game === 'tft_random' || it.game === 'custom') && (
+                            <input
+                              type="number"
+                              min="0"
+                              value={it.orig_price ?? ''}
+                              onChange={(e) =>
+                                handleUpdateFlashItem(idx, {
+                                  orig_price: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              placeholder="ราคาปกติ (9999)"
+                              className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
+                            />
+                          )}
+                          <input
+                            type="number"
+                            min="1"
+                            value={it.sale_price ?? ''}
+                            onChange={(e) =>
+                              handleUpdateFlashItem(idx, {
+                                sale_price: Math.max(1, Number(e.target.value) || 1),
+                              })
+                            }
+                            placeholder="ราคาลด (บาท)"
+                            className="sm:col-span-2 rounded-lg border border-amber-400/50 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-amber-300"
+                          />
+                          <label className="sm:col-span-3 inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20">
+                            <Upload className="h-3 w-3" />
+                            เปลี่ยนรูป
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleUploadFlashExistingItemImg(idx, e)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+
+                        {/* TFT Random Stock Pool Picker */}
+                        {it.game === 'tft_random' && (
+                          <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/5 p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-indigo-200">
+                                เลือกสต็อกจิบิที่จะดึงมาสุ่มให้ลูกค้า (
+                                {selectedSources.length === 0
+                                  ? 'ไม่ติ๊ก = ดึงสุ่มจากทุกตัวที่มีของ'
+                                  : `เลือกไว้ ${selectedSources.length} ตัว`}
+                                )
+                              </span>
+                              {selectedSources.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateFlashItem(idx, { stock_source_chibi_ids: [] })
+                                  }
+                                  className="text-[10px] text-rose-300 hover:underline"
+                                >
+                                  ล้างการเลือก (ใช้ทุกตัว)
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
+                              {tftChibisAdmin
+                                .filter((c) => c.stock_count > 0 || selectedSources.includes(c.id))
+                                .map((c) => {
+                                  const checked = selectedSources.includes(c.id);
+                                  return (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      onClick={() => handleToggleFlashItemSourceChibi(idx, c.id)}
+                                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                                        checked
+                                          ? 'border-indigo-400 bg-indigo-500/25 text-white'
+                                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                                      }`}
+                                    >
+                                      <span>{c.name}</span>
+                                      <span className="rounded bg-slate-950/70 px-1 text-[10px] text-emerald-300">
+                                        {c.stock_count}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Home Banner Slides Manager */}
             <div className="rounded-2xl border border-cyan-500/30 bg-[#0e1526] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">

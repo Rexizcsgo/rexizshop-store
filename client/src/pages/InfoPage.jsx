@@ -496,7 +496,7 @@ export default function InfoPage({ section = 'how_to_buy' }) {
                 วิธีการสั่งซื้อ &amp; ใช้งานระบบ
               </h1>
               <p className="text-xs sm:text-sm text-slate-400">
-                รวมขั้นตอนการสั่งซื้อไอดี Golden Spatula (ซื้อสด / ผ่อนชำระ) และการเติมพอยต์ซื้อไอดี Teamfight Tactics (TFT) อัตโนมัติ
+                รวมขั้นตอนการสั่งซื้อไอดี Golden Spatula (ซื้อสด / ผ่อนชำระ) และการเติมบาทซื้อไอดี Teamfight Tactics (TFT) อัตโนมัติ
               </p>
             </div>
 
@@ -567,10 +567,10 @@ export default function InfoPage({ section = 'how_to_buy' }) {
                   />
                   <div>
                     <h2 className="font-display text-lg font-bold text-white">
-                      2. วิธีเติมพอยต์ &amp; ซื้อไอดี Teamfight Tactics (TFT) อัตโนมัติ
+                      2. วิธีเติมบาท &amp; ซื้อไอดี Teamfight Tactics (TFT) อัตโนมัติ
                     </h2>
                     <p className="text-xs text-slate-400">
-                      กดซื้อด้วยพอยต์และรับรหัส id:password:reward ในหน้าประวัติการสั่งซื้อทันที 24 ชม.
+                      กดซื้อด้วยบาทและรับรหัส id:password:reward ในหน้าประวัติการสั่งซื้อทันที 24 ชม.
                     </p>
                   </div>
                 </div>
@@ -579,7 +579,7 @@ export default function InfoPage({ section = 'how_to_buy' }) {
                   className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/45 bg-cyan-500/15 px-3.5 py-2 font-display text-xs font-bold text-cyan-300 hover:bg-cyan-500/25 transition"
                 >
                   <Wallet className="h-4 w-4" />
-                  เติมพอยต์เข้ากระเป๋า
+                  เติมบาทเข้ากระเป๋า
                 </Link>
               </div>
 
@@ -609,7 +609,7 @@ export default function InfoPage({ section = 'how_to_buy' }) {
 
               <div className="rounded-xl border border-slate-800 bg-[#080c14] p-4 text-xs sm:text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">
                 {settings?.tft_guide_text ||
-                  '1. สมัครสมาชิก / เข้าสู่ระบบ แล้วเติมพอยต์ที่หน้า "เติมเงินเข้ากระเป๋า"\n2. เลือกจิบิ TFT ที่มีของและกด "ซื้อทันที"\n3. รับข้อมูล id:password:reward ได้ทันทีในหน้า "ประวัติการสั่งซื้อ"'}
+                  '1. สมัครสมาชิก / เข้าสู่ระบบ แล้วเติมบาทที่หน้า "เติมเงินเข้ากระเป๋า"\n2. เลือกจิบิ TFT ที่มีของและกด "ซื้อทันที"\n3. รับข้อมูล id:password:reward ได้ทันทีในหน้า "ประวัติการสั่งซื้อ"'}
               </div>
 
               <div className="flex flex-wrap gap-2.5">

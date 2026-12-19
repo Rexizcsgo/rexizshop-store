@@ -1,16 +1,28 @@
 import { ShoppingCart } from 'lucide-react';
 import { formatPoints } from '../api.js';
 
-export default function TftChibiCard({ chibi, onSelect }) {
+export default function TftChibiCard({ chibi, flashSalePrice = null, onSelect }) {
   const stockCount = Number(chibi.stock_count || 0);
   const inStock = Boolean(chibi.in_stock) && stockCount > 0;
-  const canInstantBuy = inStock && Number(chibi.price_cash || 0) > 0;
+  const origPrice = Number(chibi.price_cash || 0);
+  const activeSalePrice = chibi.is_flash_random
+    ? chibi.flash_is_live
+      ? Number(chibi.flash_sale_price || 0)
+      : null
+    : Number(flashSalePrice || 0) || null;
+  const hasDiscount = Boolean(
+    inStock && activeSalePrice && origPrice > activeSalePrice && activeSalePrice > 0
+  );
+  const discountPct = hasDiscount
+    ? Math.min(99, Math.max(1, Math.round(((origPrice - activeSalePrice) / origPrice) * 100)))
+    : 0;
+  const canInstantBuy = inStock && (hasDiscount ? activeSalePrice : origPrice) > 0;
 
   return (
     <button
       type="button"
       onClick={() => onSelect(chibi)}
-      className={`group relative flex flex-col overflow-hidden rounded-2xl border text-left transition-all duration-200 ${
+      className={`group relative flex h-full w-full flex-col overflow-hidden rounded-2xl border text-left transition-all duration-200 ${
         inStock
           ? 'border-amber-500/35 bg-[#0e1526] hover:-translate-y-1 hover:border-amber-400 hover:shadow-lg hover:shadow-amber-500/15'
           : 'border-slate-800/80 bg-[#0b101b]/70 opacity-55 grayscale hover:opacity-80'
@@ -47,30 +59,48 @@ export default function TftChibiCard({ chibi, onSelect }) {
         </div>
       </div>
 
-        {/* Body */}
+      {/* Body */}
       <div className="flex flex-1 flex-col justify-between gap-2 p-2.5 sm:p-3">
-        <div className="line-clamp-2 font-display text-xs sm:text-[13px] font-bold leading-snug text-white group-hover:text-amber-300 transition-colors">
+        <div className="min-h-[2.4rem] line-clamp-2 font-display text-xs sm:text-[13px] font-bold leading-snug text-white group-hover:text-amber-300 transition-colors">
           {chibi.name}
         </div>
 
-        <div className="space-y-2 pt-1.5 border-t border-slate-800/80">
+        <div className="mt-auto space-y-2 pt-1.5 border-t border-slate-800/80">
+          {hasDiscount && (
+            <div className="inline-block rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2 py-0.5 text-[9px] font-black text-white shadow">
+              สินค้ากำลังลด {discountPct}%
+            </div>
+          )}
           <div className="flex items-center justify-between gap-1">
-            {inStock && chibi.price_cash ? (
-              <span className="font-display text-sm font-extrabold text-cyan-300">
-                {formatPoints(chibi.price_cash)}
-              </span>
+            {inStock && origPrice > 0 ? (
+              hasDiscount ? (
+                <div className="flex items-baseline gap-1">
+                  <span className="text-[10px] text-slate-500 line-through">
+                    {formatPoints(origPrice)}
+                  </span>
+                  <span className="font-display text-sm font-extrabold text-amber-300">
+                    {formatPoints(activeSalePrice)}
+                  </span>
+                </div>
+              ) : (
+                <span className="font-display text-sm font-extrabold text-cyan-300">
+                  {formatPoints(origPrice)}
+                </span>
+              )
             ) : (
               <span className="text-[11px] font-medium text-slate-400">
                 {inStock ? 'สอบถามราคา' : 'สินค้าหมด'}
               </span>
             )}
-            <span
-              className={`text-[10px] font-semibold ${
-                inStock ? 'text-emerald-300' : 'text-slate-500'
-              }`}
-            >
-              เหลือ {stockCount} ชิ้น
-            </span>
+            {!chibi.is_flash_random && (
+              <span
+                className={`text-[10px] font-semibold ${
+                  inStock ? 'text-emerald-300' : 'text-slate-500'
+                }`}
+              >
+                เหลือ {stockCount} ชิ้น
+              </span>
+            )}
           </div>
 
           {canInstantBuy && (

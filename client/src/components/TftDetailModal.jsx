@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, formatPoints } from '../api.js';
+import { getActiveFlashSalePrice } from './FlashSaleSection.jsx';
 
 export default function TftDetailModal({
   chibi,
@@ -48,8 +49,13 @@ export default function TftDetailModal({
   const stockCount = Number(chibi.stock_count || 0);
   const inStock = Boolean(chibi.in_stock) && stockCount > 0;
   const origPrice = Number(chibi.price_cash || 0);
-  const isFlashDiscount = false;
-  const price = origPrice;
+  const flashPrice = chibi.is_flash_random
+    ? chibi.flash_is_live
+      ? Number(chibi.flash_sale_price || 0)
+      : null
+    : getActiveFlashSalePrice(flashSaleConfigRaw, 'tft', chibi.id);
+  const isFlashDiscount = Boolean(flashPrice && (origPrice <= 0 || flashPrice < origPrice));
+  const price = isFlashDiscount ? flashPrice : origPrice;
   const canInstantBuy = inStock && price > 0;
 
   const handleContact = () => {
@@ -68,7 +74,7 @@ export default function TftDetailModal({
     if (Number(user.points || 0) < price) {
       setInsufficient(true);
       setError(
-        `พอยต์ไม่เพียงพอ (ต้องใช้ ${formatPoints(price)} แต่คุณมียอดคงเหลือ ${formatPoints(user.points || 0)})`
+        `บาทไม่เพียงพอ (ต้องใช้ ${formatPoints(price)} แต่คุณมียอดคงเหลือ ${formatPoints(user.points || 0)})`
       );
       return;
     }
@@ -80,13 +86,15 @@ export default function TftDetailModal({
     setError('');
     setInsufficient(false);
     try {
-      const res = await api.buyTftChibi(chibi.id);
+      const res = chibi.is_flash_random
+        ? await api.buyFlashSaleItem(chibi.flash_item_id)
+        : await api.buyTftChibi(chibi.id);
       setReceipt(res);
       setConfirming(false);
       onPurchased?.(res);
     } catch (err) {
       setError(err.message || 'ทำรายการสั่งซื้อไม่สำเร็จ');
-      if (String(err.message || '').includes('พอยต์ไม่เพียงพอ')) {
+      if (String(err.message || '').includes('บาทไม่เพียงพอ')) {
         setInsufficient(true);
       }
       setConfirming(false);
@@ -141,11 +149,13 @@ export default function TftDetailModal({
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     {inStock ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 border border-emerald-500/40">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> พร้อมส่ง • เหลือ {stockCount} ชิ้น
+                        <CheckCircle2 className="h-3.5 w-3.5" />{' '}
+                        {chibi.is_flash_random ? 'พร้อมส่ง' : `พร้อมส่ง • เหลือ ${stockCount} ชิ้น`}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-bold text-slate-400 border border-slate-700">
-                        <Ban className="h-3.5 w-3.5" /> เหลือ 0 ชิ้น
+                        <Ban className="h-3.5 w-3.5" />{' '}
+                        {chibi.is_flash_random ? 'หมดชั่วคราว' : 'เหลือ 0 ชิ้น'}
                       </span>
                     )}
                   </div>
@@ -205,46 +215,88 @@ export default function TftDetailModal({
                 /* ================= PRODUCT DETAIL & BUY VIEW ================= */
                 <>
                   {price > 0 && (
-                    <div className="rounded-xl border border-slate-800 bg-[#090e1a] p-3.5 flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] text-slate-400">
-                          {isFlashDiscount ? 'ราคา Flash Sale พิเศษ' : 'ราคาขาย'}
-                        </div>
-                        <div className="flex items-baseline gap-2">
-                          {isFlashDiscount && origPrice > price && (
-                            <span className="text-xs text-slate-500 line-through">
-                              {formatPoints(origPrice)}
+                    <div className="rounded-xl border border-slate-800 bg-[#090e1a] p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                            <span>{isFlashDiscount ? 'ราคา Flash Sale พิเศษ' : 'ราคาขาย'}</span>
+                            {isFlashDiscount && origPrice > price && (
+                              <span className="rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2 py-0.5 text-[10px] font-black text-white shadow">
+                                สินค้ากำลังลด{' '}
+                                {Math.min(
+                                  99,
+                                  Math.max(1, Math.round(((origPrice - price) / origPrice) * 100))
+                                )}
+                                %
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-baseline gap-2">
+                            {isFlashDiscount && origPrice > price && (
+                              <span className="text-xs text-slate-500 line-through">
+                                {formatPoints(origPrice)}
+                              </span>
+                            )}
+                            <span
+                              className={`font-display text-2xl font-extrabold ${
+                                isFlashDiscount ? 'text-amber-300' : 'text-cyan-300'
+                              }`}
+                            >
+                              {formatPoints(price)}
                             </span>
-                          )}
-                          <span
-                            className={`font-display text-2xl font-extrabold ${
-                              isFlashDiscount ? 'text-amber-300' : 'text-cyan-300'
-                            }`}
-                          >
-                            {formatPoints(price)}
-                          </span>
-                        </div>
-                      </div>
-                      {user && (
-                        <div className="text-right text-xs text-slate-400">
-                          <div>พอยต์ของคุณ</div>
-                          <div className="font-bold text-amber-300">
-                            {formatPoints(user.points || 0)}
                           </div>
                         </div>
-                      )}
+                        {user && (
+                          <div className="text-right text-xs text-slate-400">
+                            <div>ยอดคงเหลือ</div>
+                            <div className="font-bold text-amber-300">
+                              {formatPoints(user.points || 0)}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
                   {/* Shared Customer Info Box (same for all TFT items, editable in Admin) */}
                   {customerInfoText && (
-                    <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-3.5 space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-200">
+                    <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-3.5 space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-200">
                         <Info className="h-3.5 w-3.5 text-cyan-400" />
-                        รายละเอียดไอดี TFT
+                        รายละเอียด
                       </div>
-                      <div className="text-xs leading-relaxed text-slate-300 whitespace-pre-line">
-                        {customerInfoText}
+                      <div className="space-y-1 text-xs leading-relaxed text-slate-300">
+                        {String(customerInfoText)
+                          .split('\n')
+                          .map((rawLine, idx) => {
+                            const line = rawLine.trim();
+                            if (!line) return <div key={idx} className="h-1" />;
+                            const isClaimHeader = /^[-•*]?\s*เงื่อนไขการเค[ลร]ม/i.test(line);
+                            const isWarrantyHeader = /^[-•*]?\s*การรับประกัน/i.test(line);
+                            if (isClaimHeader) {
+                              return (
+                                <div
+                                  key={idx}
+                                  className="flex items-center gap-1.5 pt-2 mt-1 border-t border-cyan-500/15 text-xs font-extrabold text-amber-300"
+                                >
+                                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                                  {line.replace(/^[-•*]\s*/, '')}
+                                </div>
+                              );
+                            }
+                            if (isWarrantyHeader) {
+                              return (
+                                <div
+                                  key={idx}
+                                  className="flex items-center gap-1.5 pt-2 mt-1 border-t border-cyan-500/15 text-xs font-extrabold text-emerald-300"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                  {line.replace(/^[-•*]\s*/, '')}
+                                </div>
+                              );
+                            }
+                            return <div key={idx}>{rawLine}</div>;
+                          })}
                       </div>
                     </div>
                   )}
@@ -289,11 +341,15 @@ export default function TftDetailModal({
                 {canInstantBuy ? (
                   confirming ? (
                     <div className="space-y-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3.5">
-                      <div className="text-xs text-emerald-100">
-                        ยืนยันสั่งซื้อ <strong>{chibi.name}</strong> ราคา{' '}
-                        <strong className="text-cyan-300">{formatPoints(price)}</strong>?
-                        <div className="mt-0.5 text-[11px] text-emerald-200/80">
-                          ระบบจะหักพอยต์และส่งรหัส <code>id:password:reward</code> ไปที่หน้าประวัติการสั่งซื้อทันที
+                      <div className="text-xs text-emerald-100 space-y-1">
+                        <div>
+                          ยืนยันการสั่งซื้อ <strong>{chibi.name}</strong> ราคา{' '}
+                          <strong className="text-cyan-300">{formatPoints(price)}</strong>?
+                        </div>
+                        <div className="text-[11px] text-emerald-200/90 leading-relaxed">
+                          ระบบจะส่งไอดีให้ช่องทางประวัติการสั่งซื้อ
+                          <br />
+                          Format ข้อความ <code className="text-cyan-300 font-bold">(ID:password:chibiที่ได้)</code>
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">

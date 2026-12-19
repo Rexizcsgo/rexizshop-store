@@ -153,6 +153,8 @@ export const api = {
   // Customer TFT Instant Purchase
   buyTftChibi: (chibi_id) =>
     request('/api/tft/buy', { method: 'POST', userAuth: true, json: { chibi_id } }),
+  buyFlashSaleItem: (flash_item_id) =>
+    request('/api/flash-sale/buy', { method: 'POST', userAuth: true, json: { flash_item_id } }),
 
   // Admin TFT Sync & Stock/Price Manager
   syncRiotChibis: () => request('/api/admin/tft/sync-riot', { method: 'POST', auth: true }),
@@ -256,8 +258,8 @@ export function formatBaht(value) {
 
 export function formatPoints(value) {
   const num = Number(value);
-  if (!Number.isFinite(num)) return '0 พอยต์';
-  return `${num.toLocaleString('th-TH')} พอยต์`;
+  if (!Number.isFinite(num)) return '0 บาท';
+  return `${num.toLocaleString('th-TH')} บาท`;
 }
 
 export function isInstallmentAllowed(listing, minInstallmentPrice = 3000) {

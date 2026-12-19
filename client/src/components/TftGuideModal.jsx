@@ -27,7 +27,7 @@ export default function TftGuideModal({ open, onClose, guideText = '', youtubeUr
                 ตัวอย่าง &amp; วิธีใช้งานไอดี TFT
               </h3>
               <p className="text-[11px] text-slate-400">
-                ขั้นตอนหลังสั่งซื้อและรับรหัส id:password:reward
+                ขั้นตอนหลังสั่งซื้อและรับรหัส (ID:Pass:chibi)
               </p>
             </div>
           </div>
@@ -84,8 +84,24 @@ export default function TftGuideModal({ open, onClose, guideText = '', youtubeUr
           )}
 
           {cleanText ? (
-            <div className="rounded-xl border border-slate-800 bg-[#090e1a] p-4 text-xs sm:text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">
-              {cleanText}
+            <div className="rounded-xl border border-slate-800 bg-[#090e1a] p-4 text-xs sm:text-sm leading-relaxed text-slate-200 space-y-2">
+              {cleanText.split('\n').map((line, idx) => {
+                const warnRegex = /(อย่าลืมอัดวิด[ีิ]โอก่อนสั่งซื้อ\*?)/g;
+                const parts = line.split(warnRegex);
+                return (
+                  <div key={idx} className="whitespace-pre-wrap">
+                    {parts.map((part, pi) =>
+                      warnRegex.test(part) ? (
+                        <span key={pi} className="font-extrabold text-rose-400">
+                          {part}
+                        </span>
+                      ) : (
+                        <span key={pi}>{part}</span>
+                      )
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : (
             !cleanUrl && (

@@ -1,11 +1,16 @@
 import { Crown, Sparkles, Map, Gem, Image as ImageIcon } from 'lucide-react';
 import { formatBaht, isInstallmentAllowed } from '../api.js';
 
-export default function GsListingCard({ listing, minInstallmentPrice, onSelect }) {
+export default function GsListingCard({ listing, minInstallmentPrice, flashSalePrice = null, onSelect }) {
   const isSold = listing.status === 'sold';
   const isReserved = listing.status === 'reserved';
   const isMutedCard = isSold || isReserved;
   const canInstallment = isInstallmentAllowed(listing, minInstallmentPrice);
+  const hasFlashDiscount =
+    !isSold &&
+    Number.isFinite(Number(flashSalePrice)) &&
+    Number(flashSalePrice) > 0 &&
+    Number(flashSalePrice) < Number(listing.price_cash || 0);
 
   const chars = listing.counts?.characters || {};
   const arena = listing.counts?.arena || {};
@@ -135,10 +140,40 @@ export default function GsListingCard({ listing, minInstallmentPrice, onSelect }
         <div className="space-y-2 border-t border-slate-800/80 pt-2.5">
           <div className="flex items-end justify-between gap-2">
             <div>
-              <div className="text-[10px] font-medium text-slate-400">ราคาสด</div>
-              <div className="font-display text-lg font-extrabold text-white">
-                {formatBaht(listing.price_cash)}
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-slate-400">
+                <span>{hasFlashDiscount ? 'ราคา Flash Sale' : 'ราคาสด'}</span>
+                {hasFlashDiscount && (
+                  <span className="rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-1.5 py-0.5 text-[9px] font-black text-white">
+                    สินค้ากำลังลด{' '}
+                    {Math.min(
+                      99,
+                      Math.max(
+                        1,
+                        Math.round(
+                          ((Number(listing.price_cash) - Number(flashSalePrice)) /
+                            Number(listing.price_cash)) *
+                            100
+                        )
+                      )
+                    )}
+                    %
+                  </span>
+                )}
               </div>
+              {hasFlashDiscount ? (
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-xs text-slate-500 line-through">
+                    {formatBaht(listing.price_cash)}
+                  </span>
+                  <span className="font-display text-lg font-extrabold text-amber-300">
+                    {formatBaht(flashSalePrice)}
+                  </span>
+                </div>
+              ) : (
+                <div className="font-display text-lg font-extrabold text-white">
+                  {formatBaht(listing.price_cash)}
+                </div>
+              )}
             </div>
 
             {!isSold &&

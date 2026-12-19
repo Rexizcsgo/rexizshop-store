@@ -102,7 +102,7 @@ export default function RecentSalesSection() {
               <div className="shrink-0 text-right">
                 <div className="font-display text-xs sm:text-sm font-extrabold text-emerald-300">
                   {it.unit === 'point'
-                    ? `${Number(it.price || 0).toLocaleString('th-TH')} พอยต์`
+                    ? `${Number(it.price || 0).toLocaleString('th-TH')} บาท`
                     : formatBaht(it.price)}
                 </div>
               </div>

@@ -125,7 +125,7 @@ export default function AccountPage({ section = 'overview' }) {
       const res = await api.topupSlip(slipFile);
       setTopupMsg({
         type: 'ok',
-        text: `เติมพอยต์สำเร็จ! ได้รับ +${Number(res.points_added || 0).toLocaleString('th-TH')} พอยต์ (คงเหลือ ${Number(res.total_points || 0).toLocaleString('th-TH')} พอยต์)`,
+        text: `เติมบาทสำเร็จ! ได้รับ +${Number(res.points_added || 0).toLocaleString('th-TH')} บาท (คงเหลือ ${Number(res.total_points || 0).toLocaleString('th-TH')} บาท)`,
       });
       setSlipFile(null);
       setSlipPreview('');
@@ -149,7 +149,7 @@ export default function AccountPage({ section = 'overview' }) {
       const res = await api.topupTrueMoney(voucherUrl.trim());
       setTopupMsg({
         type: 'ok',
-        text: `แลกซองอั่งเปาสำเร็จ! ยอด ฿${Number(res.amount_baht || 0).toLocaleString('th-TH')} (หักค่าธรรมเนียม ${res.fee} พอยต์) ได้รับ +${Number(res.points_added || 0).toLocaleString('th-TH')} พอยต์`,
+        text: `แลกซองอั่งเปาสำเร็จ! ยอด ฿${Number(res.amount_baht || 0).toLocaleString('th-TH')} (หักค่าธรรมเนียม ${res.fee} บาท) ได้รับ +${Number(res.points_added || 0).toLocaleString('th-TH')} บาท`,
       });
       setVoucherUrl('');
       await loadSession();
@@ -222,7 +222,7 @@ export default function AccountPage({ section = 'overview' }) {
             <Wallet className="mx-auto h-10 w-10 text-cyan-400" />
             <h1 className="font-display text-xl font-bold text-white">กรุณาเข้าสู่ระบบสมาชิก</h1>
             <p className="text-xs text-slate-400">
-              เข้าสู่ระบบเพื่อดูยอดพอยต์ เติมเงิน และเช็กประวัติคำสั่งซื้อของคุณ
+              เข้าสู่ระบบเพื่อดูยอดบาท เติมเงิน และเช็กประวัติคำสั่งซื้อของคุณ
             </p>
             <button
               type="button"
@@ -261,17 +261,17 @@ export default function AccountPage({ section = 'overview' }) {
 
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#080c14] p-3">
                   <div>
-                    <div className="text-[11px] text-slate-400">พอยต์คงเหลือ</div>
+                    <div className="text-[11px] text-slate-400">บาทคงเหลือ</div>
                     <div className="font-display text-lg font-extrabold text-white">
                       {Number(user.points || 0).toLocaleString('th-TH')}{' '}
-                      <span className="text-xs font-bold text-cyan-300">พอยต์</span>
+                      <span className="text-xs font-bold text-cyan-300">บาท</span>
                     </div>
                   </div>
                   <Link
                     to="/account/topup"
                     className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-3 py-2 text-xs font-bold text-white shadow hover:brightness-110"
                   >
-                    <Plus className="h-3.5 w-3.5" /> เติมพอยต์
+                    <Plus className="h-3.5 w-3.5" /> เติมบาท
                   </Link>
                 </div>
               </div>
@@ -327,10 +327,10 @@ export default function AccountPage({ section = 'overview' }) {
                   <h1 className="font-display text-2xl font-extrabold text-white">ภาพรวมบัญชี</h1>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4">
-                      <div className="text-xs text-slate-400">ยอดพอยต์คงเหลือ</div>
+                      <div className="text-xs text-slate-400">ยอดบาทคงเหลือ</div>
                       <div className="mt-1 font-display text-2xl font-extrabold text-amber-300">
                         {Number(user.points || 0).toLocaleString('th-TH')}{' '}
-                        <span className="text-sm font-bold">พอยต์</span>
+                        <span className="text-sm font-bold">บาท</span>
                       </div>
                     </div>
                     <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4">
@@ -360,16 +360,16 @@ export default function AccountPage({ section = 'overview' }) {
                       <ArrowLeft className="h-4 w-4" />
                     </Link>
                     <h1 className="font-display text-2xl font-extrabold text-white">
-                      เติมพอยต์เข้ากระเป๋า
+                      เติมบาทเข้ากระเป๋า
                     </h1>
                   </div>
 
                   {/* Step 1: Amount */}
                   <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-5 space-y-4">
-                    <div className="text-xs font-semibold text-slate-400">1. จำนวนพอยต์ที่ต้องการเติม</div>
+                    <div className="text-xs font-semibold text-slate-400">1. จำนวนบาทที่ต้องการเติม</div>
                     <div className="font-display text-3xl sm:text-4xl font-extrabold text-white">
                       {displayAmount.toLocaleString('th-TH')}{' '}
-                      <span className="text-lg font-bold text-cyan-300">พอยต์</span>
+                      <span className="text-lg font-bold text-cyan-300">บาท</span>
                     </div>
 
                     <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
@@ -389,7 +389,7 @@ export default function AccountPage({ section = 'overview' }) {
                                 : 'border-slate-800 bg-[#080c14] text-slate-300 hover:border-slate-700 hover:text-white'
                             }`}
                           >
-                            {val.toLocaleString('th-TH')} P
+                            ฿{val.toLocaleString('th-TH')}
                           </button>
                         );
                       })}
@@ -397,14 +397,14 @@ export default function AccountPage({ section = 'overview' }) {
 
                     <div className="relative">
                       <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-cyan-400">
-                        P
+                        ฿
                       </span>
                       <input
                         type="number"
                         min="1"
                         value={customAmount}
                         onChange={(e) => setCustomAmount(e.target.value)}
-                        placeholder="หรือระบุจำนวนพอยต์เอง"
+                        placeholder="หรือระบุจำนวนบาทเอง"
                         className="w-full rounded-xl border border-slate-800 bg-[#080c14] py-2.5 pl-9 pr-4 text-sm text-white placeholder-slate-500 outline-none focus:border-cyan-400"
                       />
                     </div>
@@ -498,7 +498,7 @@ export default function AccountPage({ section = 'overview' }) {
                             วางลิงก์ซองอั่งเปา TrueMoney
                           </label>
                           <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300 border border-amber-400/30">
-                            หักค่าธรรมเนียม 2.9% (สูงสุด 20 พอยต์)
+                            หักค่าธรรมเนียม 2.9% (สูงสุด 20 บาท)
                           </span>
                         </div>
                         <input
@@ -622,7 +622,7 @@ export default function AccountPage({ section = 'overview' }) {
                             className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 font-display text-xs font-bold text-white shadow hover:brightness-110 disabled:opacity-50"
                           >
                             {topupBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                            ตรวจสอบสลิปและรับพอยต์
+                            ตรวจสอบสลิปและรับบาท
                           </button>
                         </div>
                       </div>
@@ -631,10 +631,10 @@ export default function AccountPage({ section = 'overview' }) {
                     <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 text-[11px] text-amber-200/90 space-y-1">
                       <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
                         <ShieldCheck className="h-3.5 w-3.5" />
-                        พอยต์เข้ากระเป๋าทันทีหลังทำรายการสำเร็จ
+                        บาทเข้ากระเป๋าทันทีหลังทำรายการสำเร็จ
                       </div>
                       <div className="text-slate-400">
-                        * หมายเหตุ (ToS): พอยต์เป็นเครดิตสำหรับใช้แลกซื้อสินค้าภายในเว็บไซต์ REXIZSHOP เท่านั้น ไม่สามารถแลกเปลี่ยน โอนออก หรือขอคืนเป็นเงินสดได้
+                        * หมายเหตุ (ToS): บาทเป็นเครดิตสำหรับใช้แลกซื้อสินค้าภายในเว็บไซต์ REXIZSHOP เท่านั้น ไม่สามารถแลกเปลี่ยน โอนออก หรือขอคืนเป็นเงินสดได้
                       </div>
                     </div>
                   </div>
@@ -682,7 +682,7 @@ export default function AccountPage({ section = 'overview' }) {
                               {ord.item_title}
                             </span>
                             <span className="font-display text-sm font-bold text-amber-300">
-                              -{Number(ord.price_points || 0).toLocaleString('th-TH')} พอยต์
+                              -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
                             </span>
                           </div>
                           {ord.delivery_note && (() => {
@@ -800,14 +800,14 @@ export default function AccountPage({ section = 'overview' }) {
                         ประวัติการเติมเงิน
                       </h1>
                       <p className="mt-1 text-xs text-slate-400">
-                        รายการเติมพอยต์และการปรับยอดทั้งหมดในบัญชีของคุณ
+                        รายการเติมบาทและการปรับยอดทั้งหมดในบัญชีของคุณ
                       </p>
                     </div>
                     <Link
                       to="/account/topup"
                       className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/20 border border-cyan-500/40 px-3.5 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/30"
                     >
-                      <Plus className="h-3.5 w-3.5" /> เติมพอยต์
+                      <Plus className="h-3.5 w-3.5" /> เติมบาท
                     </Link>
                   </div>
 
@@ -846,7 +846,7 @@ export default function AccountPage({ section = 'overview' }) {
                             }`}
                           >
                             {tx.points_delta >= 0 ? '+' : '-'}
-                            {Math.abs(Number(tx.points_delta || 0)).toLocaleString('th-TH')} พอยต์
+                            {Math.abs(Number(tx.points_delta || 0)).toLocaleString('th-TH')} บาท
                           </span>
                         </div>
                       ))}

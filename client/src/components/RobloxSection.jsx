@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ROBLOX_ICON_URL, ROBUX_ICON_URL } from './Navbar.jsx';
 import { formatBaht } from '../api.js';
+import { getFlashSaleDisplayPrice } from './FlashSaleSection.jsx';
 
 const DEFAULT_ROBLOX_CONFIG = {
   groups: [{ name: 'REXIZSHOP Group 1', url: 'https://www.roblox.com/groups/' }],
@@ -361,9 +362,49 @@ export default function RobloxSection({
                       </div>
 
                       <div className="flex items-center justify-between border-t border-slate-800/80 pt-2">
-                        <span className="font-display text-base font-extrabold text-white">
-                          {formatBaht(item.price_cash)}
-                        </span>
+                        {(() => {
+                          const fsPrice = getFlashSaleDisplayPrice(
+                            settings?.flash_sale_json,
+                            'roblox',
+                            item.code
+                          );
+                          const hasDiscount =
+                            item.status !== 'sold' &&
+                            fsPrice &&
+                            fsPrice < Number(item.price_cash || 0);
+                          const pct = hasDiscount
+                            ? Math.min(
+                                99,
+                                Math.max(
+                                  1,
+                                  Math.round(
+                                    ((Number(item.price_cash) - Number(fsPrice)) /
+                                      Number(item.price_cash)) *
+                                      100
+                                  )
+                                )
+                              )
+                            : 0;
+                          return hasDiscount ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-block rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-1.5 py-0.5 text-[9px] font-black text-white">
+                                สินค้ากำลังลด {pct}%
+                              </span>
+                              <div className="flex items-baseline gap-1.5">
+                                <span className="text-[11px] text-slate-500 line-through">
+                                  {formatBaht(item.price_cash)}
+                                </span>
+                                <span className="font-display text-base font-extrabold text-amber-300">
+                                  {formatBaht(fsPrice)}
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="font-display text-base font-extrabold text-white">
+                              {formatBaht(item.price_cash)}
+                            </span>
+                          );
+                        })()}
                         <span className="text-[11px] font-semibold text-cyan-400">
                           ดูรายละเอียด →
                         </span>
