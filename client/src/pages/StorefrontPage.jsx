@@ -110,12 +110,14 @@ export default function StorefrontPage({
   const [gsMinMythic, setGsMinMythic] = useState('');
   const [gsMaxPrice, setGsMaxPrice] = useState('');
   const [gsSort, setGsSort] = useState('newest');
+  const [gsSearchTier, setGsSearchTier] = useState(''); // '' | 'Exalted' | 'Prestige' | 'Mythic' | 'Heroic' | 'Legendary' (only active when searching)
   const [showFilters, setShowFilters] = useState(false);
 
   // TFT state
   const [tftChibis, setTftChibis] = useState([]);
   const [tftStats, setTftStats] = useState({ total: 0, in_stock: 0 });
   const [tftShowAll, setTftShowAll] = useState(false);
+  const [tftSort, setTftSort] = useState('default'); // default | price_asc | price_desc | stock_desc | stock_asc
   const [tftLoading, setTftLoading] = useState(true);
 
   // Roblox listings state
@@ -291,6 +293,13 @@ export default function StorefrontPage({
     setter((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
   };
 
+  // Reset GS search-only tier filter automatically whenever search query is cleared
+  useEffect(() => {
+    if (!searchQuery.trim() && gsSearchTier) {
+      setGsSearchTier('');
+    }
+  }, [searchQuery, gsSearchTier]);
+
   const resetGsFilters = () => {
     setGsStatus('');
     setGsInstallmentOnly(false);
@@ -298,6 +307,7 @@ export default function StorefrontPage({
     setGsArenaRarities([]);
     setGsMinMythic('');
     setGsMaxPrice('');
+    setGsSearchTier('');
   };
 
   const hasActiveGsFilters =
@@ -310,25 +320,73 @@ export default function StorefrontPage({
 
   const gsAvailableCount = gsListings.filter((l) => l.status === 'available').length;
 
-  // Apply multi-select rarity filters + client-side sort mirror
-  const filteredAndSortedGs = gsListings
-    .filter((item) => {
-      if (gsChibiRarities.length > 0) {
-        const c = item.counts?.characters || {};
-        for (const r of gsChibiRarities) {
-          if (r === 'Prestige' && (c.Prestige || 0) + (c.Exalted || 0) <= 0) return false;
-          if (r === 'Mythic' && (c.Mythic || 0) <= 0) return false;
-          if (r === 'Heroic' && (c.Heroic || 0) <= 0) return false;
-          if (r === 'Legendary' && (c.Legendary || 0) <= 0) return false;
-        }
+  // Helpers for GS search-only tier filtering (e.g. searching "gwen" + selecting "Mythic")
+  const getOwnedItemTier = (it) => {
+    const g = String(it?.group || it?.tier || '').toLowerCase();
+    const t = String(it?.tier || '').toLowerCase();
+    if (g === 'exalted' || t === 'exalted') return 'Exalted';
+    if (g === 'prestige' || t === 'prestige') return 'Prestige';
+    if (g === 'mythic' || t === 'mythic') return 'Mythic';
+    if (g === 'heroic' || t === 'heroic') return 'Heroic';
+    if (g === 'legendary' || t === 'legendary') return 'Legendary';
+    return 'Other';
+  };
+
+  const matchOwnedItemQuery = (itemName, query) => {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return false;
+    const rawName = String(itemName || '').toLowerCase();
+    const compactName = rawName.replace(/[^a-z0-9ก-๙]/g, '');
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return tokens.every((tok) => {
+      const compactTok = tok.replace(/[^a-z0-9ก-๙]/g, '');
+      return rawName.includes(tok) || (compactTok && compactName.includes(compactTok));
+    });
+  };
+
+  const listingHasSearchedItemInTier = (listing, query, tier) => {
+    const owned = Array.isArray(listing?.owned_items) ? listing.owned_items : [];
+    return owned.some((it) => getOwnedItemTier(it) === tier && matchOwnedItemQuery(it?.name, query));
+  };
+
+  // Base GS list after standard rarity filters (before search-only tier filter)
+  const baseFilteredGs = gsListings.filter((item) => {
+    if (gsChibiRarities.length > 0) {
+      const c = item.counts?.characters || {};
+      for (const r of gsChibiRarities) {
+        if (r === 'Prestige' && (c.Prestige || 0) + (c.Exalted || 0) <= 0) return false;
+        if (r === 'Mythic' && (c.Mythic || 0) <= 0) return false;
+        if (r === 'Heroic' && (c.Heroic || 0) <= 0) return false;
+        if (r === 'Legendary' && (c.Legendary || 0) <= 0) return false;
       }
-      if (gsArenaRarities.length > 0) {
-        const a = item.counts?.arena || {};
-        for (const r of gsArenaRarities) {
-          if (r === 'Mythic' && (a.Mythic || 0) <= 0) return false;
-          if (r === 'Heroic' && (a.Heroic || 0) <= 0) return false;
-          if (r === 'Legendary' && (a.Legendary || 0) <= 0) return false;
-        }
+    }
+    if (gsArenaRarities.length > 0) {
+      const a = item.counts?.arena || {};
+      for (const r of gsArenaRarities) {
+        if (r === 'Mythic' && (a.Mythic || 0) <= 0) return false;
+        if (r === 'Heroic' && (a.Heroic || 0) <= 0) return false;
+        if (r === 'Legendary' && (a.Legendary || 0) <= 0) return false;
+      }
+    }
+    return true;
+  });
+
+  // Live counts per tier for the currently typed GS search keyword
+  const trimmedGsQuery = searchQuery.trim();
+  const gsSearchTierCounts = trimmedGsQuery
+    ? ['Exalted', 'Prestige', 'Mythic', 'Heroic', 'Legendary'].reduce((acc, tier) => {
+        acc[tier] = baseFilteredGs.filter((item) =>
+          listingHasSearchedItemInTier(item, trimmedGsQuery, tier)
+        ).length;
+        return acc;
+      }, {})
+    : {};
+
+  // Apply search-only tier filter + client-side sort mirror
+  const filteredAndSortedGs = baseFilteredGs
+    .filter((item) => {
+      if (trimmedGsQuery && gsSearchTier) {
+        return listingHasSearchedItemInTier(item, trimmedGsQuery, gsSearchTier);
       }
       return true;
     })
@@ -912,6 +970,55 @@ export default function StorefrontPage({
               </div>
             </div>
 
+            {/* Search-only Tier Filter Strip (appears ONLY when searching to prevent confusion) */}
+            {trimmedGsQuery && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/5 px-3.5 py-2.5">
+                <span className="text-[11px] font-semibold text-cyan-200">
+                  กรองระดับของ &ldquo;{trimmedGsQuery}&rdquo; (เฉพาะผลการค้นหานี้):
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setGsSearchTier('')}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                      gsSearchTier === ''
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                        : 'border-slate-700 bg-slate-900/90 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    ทุกระดับ ({baseFilteredGs.length})
+                  </button>
+                  {[
+                    { val: 'Exalted', active: 'border-rose-400 bg-rose-500/20 text-rose-200' },
+                    { val: 'Prestige', active: 'border-amber-400 bg-amber-500/20 text-amber-200' },
+                    { val: 'Mythic', active: 'border-purple-400 bg-purple-500/20 text-purple-200' },
+                    { val: 'Heroic', active: 'border-blue-400 bg-blue-500/20 text-blue-200' },
+                    { val: 'Legendary', active: 'border-red-400 bg-red-500/20 text-red-200' },
+                  ].map((opt) => {
+                    const count = gsSearchTierCounts[opt.val] || 0;
+                    const active = gsSearchTier === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setGsSearchTier(active ? '' : opt.val)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                          active
+                            ? opt.active
+                            : count > 0
+                              ? 'border-slate-700 bg-slate-900/90 text-slate-300 hover:border-slate-500 hover:text-white'
+                              : 'border-slate-800/80 bg-slate-950/60 text-slate-500 hover:text-slate-300'
+                        }`}
+                      >
+                        <span>{opt.val}</span>
+                        <span className="opacity-75">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Filter Drawer */}
             {showFilters && (
               <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#0d1424] p-4">
@@ -1126,6 +1233,22 @@ export default function StorefrontPage({
                   )}
                 </div>
 
+                <div className="relative inline-flex items-center">
+                  <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-cyan-400" />
+                  <select
+                    value={tftSort}
+                    onChange={(e) => setTftSort(e.target.value)}
+                    aria-label="เรียงลำดับ TFT"
+                    className="rounded-xl border border-slate-800 bg-slate-900 py-2 pl-8 pr-3 text-xs font-semibold text-slate-200 outline-none transition hover:border-slate-700 focus:border-cyan-500"
+                  >
+                    <option value="default">เรียง: แนะนำ (มีของก่อน)</option>
+                    <option value="price_asc">ราคา: ถูก → แพง</option>
+                    <option value="price_desc">ราคา: แพง → ถูก</option>
+                    <option value="stock_desc">สต็อก: มาก → น้อย</option>
+                    <option value="stock_asc">สต็อก: น้อย → มาก</option>
+                  </select>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setTftShowAll((v) => !v)}
@@ -1172,7 +1295,28 @@ export default function StorefrontPage({
                   .sort((a, b) => {
                     const af = isItemInFlashSale(settings?.flash_sale_json, 'tft', a.id) ? 1 : 0;
                     const bf = isItemInFlashSale(settings?.flash_sale_json, 'tft', b.id) ? 1 : 0;
-                    return bf - af;
+                    if (af !== bf) return bf - af;
+
+                    const stockA = Number(a.stock_count) || 0;
+                    const stockB = Number(b.stock_count) || 0;
+                    const inA = stockA > 0 ? 1 : 0;
+                    const inB = stockB > 0 ? 1 : 0;
+                    if (inA !== inB) return inB - inA;
+
+                    const effPriceA =
+                      getFlashSaleDisplayPrice(settings?.flash_sale_json, 'tft', a.id) ??
+                      (Number(a.price) || 100);
+                    const effPriceB =
+                      getFlashSaleDisplayPrice(settings?.flash_sale_json, 'tft', b.id) ??
+                      (Number(b.price) || 100);
+
+                    if (tftSort === 'price_asc' && effPriceA !== effPriceB) return effPriceA - effPriceB;
+                    if (tftSort === 'price_desc' && effPriceA !== effPriceB) return effPriceB - effPriceA;
+                    if (tftSort === 'stock_desc' && stockA !== stockB) return stockB - stockA;
+                    if (tftSort === 'stock_asc' && stockA !== stockB) return stockA - stockB;
+
+                    if (stockA !== stockB) return stockB - stockA;
+                    return String(a.name || '').localeCompare(String(b.name || ''));
                   })
                   .map((chibi) => {
                     const isFs = isItemInFlashSale(settings?.flash_sale_json, 'tft', chibi.id);
