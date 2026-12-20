@@ -1305,10 +1305,10 @@ export default function StorefrontPage({
 
                     const effPriceA =
                       getFlashSaleDisplayPrice(settings?.flash_sale_json, 'tft', a.id) ??
-                      (Number(a.price) || 100);
+                      (Number(a.price_cash) || 0);
                     const effPriceB =
                       getFlashSaleDisplayPrice(settings?.flash_sale_json, 'tft', b.id) ??
-                      (Number(b.price) || 100);
+                      (Number(b.price_cash) || 0);
 
                     if (tftSort === 'price_asc' && effPriceA !== effPriceB) return effPriceA - effPriceB;
                     if (tftSort === 'price_desc' && effPriceA !== effPriceB) return effPriceB - effPriceA;
