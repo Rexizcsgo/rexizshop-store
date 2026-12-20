@@ -97,7 +97,8 @@ export default function AdminPage() {
 
   // Bulk Add modal
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkFiles, setBulkFiles] = useState([]); // Array<{ file, kind: 'image'|'info'|'price'|'unknown', code, price }>
+  const [bulkFiles, setBulkFiles] = useState([]); // Array<{ file, displayName, rows: Array<{ kind: 'image'|'info'|'price'|'unknown', code, price }> }>
+  const [bulkPasteJson, setBulkPasteJson] = useState('');
   const [bulkImporting, setBulkImporting] = useState(false);
   const [bulkReport, setBulkReport] = useState(null);
   const [syncingStatusJson, setSyncingStatusJson] = useState(false);
@@ -1199,11 +1200,72 @@ export default function AdminPage() {
         price: parseInt(exported[1], 10),
       };
     }
-    const gs = base.match(/GS#?(\d{2,6})/i);
+    const gs = String(filename || '').match(/GS#?(\d{2,6})/i);
     if (gs) return { code: `GS${gs[1].padStart(4, '0')}`, price: null };
     const num = base.match(/(?:^|[_\-\s])(\d{3,4})(?:\D|$)/);
     if (num) return { code: `GS${num[1].padStart(4, '0')}`, price: null };
     return { code: null, price: null };
+  };
+
+  const normalizeClientBulkCode = (raw) => {
+    const s = String(raw || '').trim().toUpperCase();
+    if (!s) return null;
+    const gs = s.match(/^GS#?(\d{1,6})$/i);
+    if (gs) return `GS${gs[1].padStart(4, '0')}`;
+    if (/^[A-Z]{2,6}\d{2,6}$/.test(s)) return s;
+    return null;
+  };
+
+  const extractClientJsonRows = (parsed, fileName, fallbackCode, hintKind) => {
+    const rows = [];
+    const inspectOne = (obj, codeFallback) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+      const code =
+        normalizeClientBulkCode(obj?.account || obj?.code || obj?.listing?.account || obj?.listing?.code) ||
+        codeFallback;
+      if (!code) return false;
+      const isDetail = Array.isArray(obj.items) && typeof obj.steps === 'object';
+      const isPrice =
+        Boolean(obj.listing && typeof obj.listing === 'object') ||
+        'price_cash' in obj ||
+        'allow_installment' in obj ||
+        'installment_down' in obj ||
+        'installment_monthly' in obj ||
+        'rank_label' in obj ||
+        'bind_status' in obj ||
+        /^price_/i.test(String(fileName).split(/[\\/]/).pop() || '') ||
+        hintKind === 'price';
+      if (isDetail) {
+        rows.push({ kind: 'info', code, price: null });
+        return true;
+      }
+      if (isPrice) {
+        const src = obj.listing && typeof obj.listing === 'object' ? obj.listing : obj;
+        const price = src?.price_cash != null && src.price_cash !== '' ? Number(src.price_cash) : null;
+        rows.push({ kind: 'price', code, price: Number.isFinite(price) ? price : null });
+        return true;
+      }
+      return false;
+    };
+
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) inspectOne(item, null);
+    } else if (parsed && typeof parsed === 'object') {
+      if (!inspectOne(parsed, fallbackCode)) {
+        if (Array.isArray(parsed.listings) || Array.isArray(parsed.accounts)) {
+          const list = Array.isArray(parsed.listings) ? parsed.listings : parsed.accounts;
+          for (const item of list) inspectOne(item, null);
+        } else {
+          for (const [k, v] of Object.entries(parsed)) {
+            const keyCode = normalizeClientBulkCode(k);
+            if (keyCode && v && typeof v === 'object') {
+              inspectOne(v, keyCode);
+            }
+          }
+        }
+      }
+    }
+    return rows;
   };
 
   const handleBulkFilesSelected = async (e, hintKind) => {
@@ -1211,32 +1273,62 @@ export default function AdminPage() {
     if (!picked.length) return;
     const entries = [];
     for (const file of picked) {
-      if (file.type.startsWith('image/') || hintKind === 'image') {
-        const det = detectClientCode(file.name);
-        entries.push({ file, kind: 'image', code: det.code, price: det.price });
+      const displayName = file.webkitRelativePath || file.name;
+      const isJsonFile = /\.json$/i.test(file.name) || file.type === 'application/json';
+      const isImageFile = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+
+      // When picking a whole folder, ignore non-image / non-json system files (like desktop.ini / .DS_Store)
+      if (hintKind === 'folder' && !isJsonFile && !isImageFile) continue;
+
+      if (isImageFile && (hintKind === 'image' || hintKind === 'folder' || !isJsonFile)) {
+        const det = detectClientCode(displayName);
+        entries.push({
+          file,
+          displayName,
+          rows: [{ kind: 'image', code: det.code, price: det.price }],
+        });
       } else {
-        let code = detectClientCode(file.name).code;
-        let kind = hintKind || 'unknown';
-        let price = null;
+        const fallbackCode = detectClientCode(displayName).code;
+        let rows = [];
         try {
           const parsed = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
-          if (parsed?.account) code = String(parsed.account).trim().toUpperCase();
-          if (Array.isArray(parsed?.items) && typeof parsed?.steps === 'object') {
-            kind = 'info';
-          } else if (parsed?.listing || 'price_cash' in (parsed || {}) || /^price_/i.test(file.name)) {
-            kind = 'price';
-            const src = parsed?.listing || parsed;
-            if (src?.price_cash != null) price = Number(src.price_cash);
-          }
+          rows = extractClientJsonRows(parsed, displayName, fallbackCode, hintKind);
         } catch {
-          kind = 'unknown';
+          rows = [];
         }
-        entries.push({ file, kind, code, price });
+        entries.push({
+          file,
+          displayName,
+          rows: rows.length > 0 ? rows : [{ kind: 'unknown', code: null, price: null }],
+        });
       }
     }
     setBulkFiles((prev) => [...prev, ...entries]);
     setBulkReport(null);
     e.target.value = '';
+  };
+
+  const handleBulkAddPastedJson = () => {
+    const raw = bulkPasteJson.trim();
+    if (!raw) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    } catch {
+      showToast('รูปแบบ JSON ไม่ถูกต้อง กรุณาตรวจสอบเครื่องหมายปีกกาหรือคอมมา', 'error');
+      return;
+    }
+    const displayName = `pasted_${Date.now()}.json`;
+    const rows = extractClientJsonRows(parsed, displayName, null, null);
+    if (!rows.length) {
+      showToast('ไม่พบรหัสไอดี (GSXXXX) หรือข้อมูล detail.json / JSON ราคา ในข้อความที่วาง', 'error');
+      return;
+    }
+    const file = new File([raw], displayName, { type: 'application/json' });
+    setBulkFiles((prev) => [...prev, { file, displayName, rows }]);
+    setBulkPasteJson('');
+    setBulkReport(null);
+    showToast(`เพิ่มข้อมูลจาก JSON ที่วางแล้ว (${rows.length} รายการ)`);
   };
 
   const handleRunBulkImport = async () => {
@@ -1395,7 +1487,7 @@ export default function AdminPage() {
       }));
       setHandoffWarnings(merged.warnings || []);
       showToast(
-        `อ่าน handoff.json สำเร็จ: ${merged.account || 'OK'} (พบรายการที่ครอบครอง ${merged.owned_items?.length || 0} รายการ)`
+        `อ่าน detail.json สำเร็จ: ${merged.account || 'OK'} (พบรายการที่ครอบครอง ${merged.owned_items?.length || 0} รายการ)`
       );
     } catch (err) {
       showToast(err.message, 'error');
@@ -2940,7 +3032,7 @@ export default function AdminPage() {
               <div className="rounded-2xl border border-slate-800 bg-[#0d1424] py-14 text-center text-sm text-slate-400">
                 {adminSearch
                   ? 'ไม่พบไอดีที่ค้นหา'
-                  : 'ยังไม่มีไอดี Golden Spatula — กดปุ่ม "เพิ่มไอดีใหม่" เพื่ออัปโหลดรูปและ handoff.json ได้เลย'}
+                  : 'ยังไม่มีไอดี Golden Spatula — กดปุ่ม "เพิ่มไอดีใหม่" เพื่ออัปโหลดรูปและ detail.json ได้เลย'}
               </div>
             ) : (
               <div className="space-y-3">
@@ -3155,12 +3247,12 @@ export default function AdminPage() {
               )}
             </div>
 
-            {/* Step B: Import handoff.json */}
+            {/* Step B: Import detail.json */}
             <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-sm font-bold text-white">
-                    2. นำเข้าไฟล์ handoff.json (รองรับเลือกหลายรอบเพื่อ Merge อัตโนมัติ)
+                    2. นำเข้าไฟล์ detail.json (รองรับเลือกหลายรอบเพื่อ Merge อัตโนมัติ)
                   </h3>
                   <p className="text-[11px] text-slate-400">
                     ดึงยอด Prestige / Mythic / Arena / หินกาชา / RP และรายชื่อจิบิที่ <code className="text-emerald-300">owned</code> สำหรับระบบค้นหา
@@ -3172,7 +3264,7 @@ export default function AdminPage() {
                   ) : (
                     <FileJson className="h-4 w-4" />
                   )}
-                  เลือก handoff.json
+                  เลือก detail.json
                   <input
                     type="file"
                     multiple
@@ -6422,29 +6514,34 @@ export default function AdminPage() {
         const grouped = new Map();
         const unmatchedFiles = [];
         for (const entry of bulkFiles) {
-          if (!entry.code) {
-            unmatchedFiles.push(entry.file.name);
-            continue;
+          const rows = entry.rows || [];
+          let anyMatched = false;
+          for (const row of rows) {
+            if (!row.code) continue;
+            anyMatched = true;
+            if (!grouped.has(row.code)) {
+              grouped.set(row.code, {
+                code: row.code,
+                images: 0,
+                infos: 0,
+                hasPriceJson: false,
+                price: null,
+                isUpdate: existingCodeSet.has(row.code),
+              });
+            }
+            const g = grouped.get(row.code);
+            if (row.kind === 'image') {
+              g.images++;
+              if (row.price != null && g.price == null) g.price = row.price;
+            } else if (row.kind === 'info') {
+              g.infos++;
+            } else if (row.kind === 'price') {
+              g.hasPriceJson = true;
+              if (row.price != null) g.price = row.price;
+            }
           }
-          if (!grouped.has(entry.code)) {
-            grouped.set(entry.code, {
-              code: entry.code,
-              images: 0,
-              infos: 0,
-              hasPriceJson: false,
-              price: null,
-              isUpdate: existingCodeSet.has(entry.code),
-            });
-          }
-          const g = grouped.get(entry.code);
-          if (entry.kind === 'image') {
-            g.images++;
-            if (entry.price != null && g.price == null) g.price = entry.price;
-          } else if (entry.kind === 'info') {
-            g.infos++;
-          } else if (entry.kind === 'price') {
-            g.hasPriceJson = true;
-            if (entry.price != null) g.price = entry.price;
+          if (!anyMatched) {
+            unmatchedFiles.push(entry.displayName || entry.file.name);
           }
         }
         const previewRows = [...grouped.values()].sort((a, b) => b.code.localeCompare(a.code));
@@ -6466,7 +6563,7 @@ export default function AdminPage() {
                       นำเข้าหลายไอดีพร้อมกัน (Bulk Add)
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      เลือกรูปโปสเตอร์ + INFO JSON + Price JSON หลายไฟล์พร้อมกัน ระบบจับคู่ตามรหัส GSXXXX อัตโนมัติ
+                      เลือก รูปโปสเตอร์ + detail.json + JSON ราคา หลายไฟล์พร้อมกัน (หรือเลือกเฉพาะ detail.json / JSON ราคา โดยไม่ต้องอัปโหลดรูปก็ได้) จับคู่ตามรหัส GSXXXX อัตโนมัติ
                     </p>
                   </div>
                 </div>
@@ -6481,12 +6578,12 @@ export default function AdminPage() {
               </div>
 
               <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                {/* 3 Quick Pickers */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-cyan-500/50 bg-cyan-500/10 p-3.5 text-center hover:bg-cyan-500/15 transition">
+                {/* 4 Quick Pickers */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-cyan-500/50 bg-cyan-500/10 p-3 text-center hover:bg-cyan-500/15 transition">
                     <Upload className="h-5 w-5 text-cyan-300" />
-                    <span className="text-xs font-bold text-cyan-200">1. เลือกรูปโปสเตอร์</span>
-                    <span className="text-[10px] text-slate-400">เลือกทีเดียวหลายใบได้</span>
+                    <span className="text-xs font-bold text-cyan-200">1. รูปโปสเตอร์</span>
+                    <span className="text-[10px] text-slate-400">เลือกหลายใบได้</span>
                     <input
                       type="file"
                       multiple
@@ -6496,10 +6593,10 @@ export default function AdminPage() {
                     />
                   </label>
 
-                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-amber-500/50 bg-amber-500/10 p-3.5 text-center hover:bg-amber-500/15 transition">
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-amber-500/50 bg-amber-500/10 p-3 text-center hover:bg-amber-500/15 transition">
                     <FileJson className="h-5 w-5 text-amber-300" />
-                    <span className="text-xs font-bold text-amber-200">2. เลือก INFO JSON</span>
-                    <span className="text-[10px] text-slate-400">GSXXXX.json / handoff.json</span>
+                    <span className="text-xs font-bold text-amber-200">2. detail.json</span>
+                    <span className="text-[10px] text-slate-400">เลือกหลายไฟล์ / Array</span>
                     <input
                       type="file"
                       multiple
@@ -6509,10 +6606,10 @@ export default function AdminPage() {
                     />
                   </label>
 
-                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-500/50 bg-emerald-500/10 p-3.5 text-center hover:bg-emerald-500/15 transition">
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-emerald-500/50 bg-emerald-500/10 p-3 text-center hover:bg-emerald-500/15 transition">
                     <FileJson className="h-5 w-5 text-emerald-300" />
-                    <span className="text-xs font-bold text-emerald-200">3. เลือก Price JSON</span>
-                    <span className="text-[10px] text-slate-400">price_GSXXXX.json</span>
+                    <span className="text-xs font-bold text-emerald-200">3. JSON ราคา</span>
+                    <span className="text-[10px] text-slate-400">price_GSXXXX / รวมราคา</span>
                     <input
                       type="file"
                       multiple
@@ -6521,6 +6618,47 @@ export default function AdminPage() {
                       className="hidden"
                     />
                   </label>
+
+                  <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-500/50 bg-violet-500/10 p-3 text-center hover:bg-violet-500/15 transition">
+                    <Layers className="h-5 w-5 text-violet-300" />
+                    <span className="text-xs font-bold text-violet-200">4. เลือกทั้งโฟลเดอร์</span>
+                    <span className="text-[10px] text-slate-400">ดึงไฟล์ทุกโฟลเดอร์ย่อย</span>
+                    <input
+                      type="file"
+                      multiple
+                      webkitdirectory=""
+                      directory=""
+                      onChange={(e) => handleBulkFilesSelected(e, 'folder')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {/* Paste JSON Box */}
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-200">
+                      หรือวาง detail.json / JSON ราคา หลายไอดีโดยตรง (รองรับเดี่ยว, Array `[...]`, หรือ `{`{"GS0001": {...}}`}`)
+                    </span>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={bulkPasteJson}
+                    onChange={(e) => setBulkPasteJson(e.target.value)}
+                    placeholder='วาง JSON ที่นี่ เช่น [{"account":"GS0001","price_cash":1500}, {"account":"GS0002","price_cash":2200}] หรือ detail.json'
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900/90 px-3 py-2 font-mono text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!bulkPasteJson.trim()}
+                      onClick={handleBulkAddPastedJson}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      เพิ่มจาก JSON ที่วาง
+                    </button>
+                  </div>
                 </div>
 
                 {/* Preview Table */}
@@ -6564,7 +6702,7 @@ export default function AdminPage() {
                               รูป: {r.images ? `✅ (${r.images})` : '—'}
                             </span>
                             <span className={r.infos ? 'text-amber-300' : 'text-slate-500'}>
-                              INFO: {r.infos ? `✅ (${r.infos})` : '—'}
+                              detail.json: {r.infos ? `✅ (${r.infos})` : '—'}
                             </span>
                             <span className={r.hasPriceJson ? 'text-emerald-300' : 'text-slate-400'}>
                               ราคา: {r.price != null ? formatBaht(r.price) : '—'}

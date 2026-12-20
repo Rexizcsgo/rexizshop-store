@@ -136,7 +136,10 @@ export const api = {
   },
   bulkImportListings: async (fileList) => {
     const fd = new FormData();
-    for (const f of fileList || []) fd.append('files', f);
+    for (const f of fileList || []) {
+      const rel = f.webkitRelativePath ? f.webkitRelativePath.replace(/[\\/]+/g, '__') : f.name;
+      fd.append('files', f, rel || 'file');
+    }
     return request('/api/admin/listings/bulk-import', { method: 'POST', auth: true, body: fd });
   },
   syncListingsStatusJson: (raw_json) =>

@@ -1458,7 +1458,7 @@ app.post(
       const merged = mergeHandoffPayloads(payloads);
       res.json(merged);
     } catch (err) {
-      res.status(400).json({ error: err.message || 'อ่านไฟล์ handoff.json ไม่สำเร็จ' });
+      res.status(400).json({ error: err.message || 'อ่านไฟล์ detail.json ไม่สำเร็จ' });
     }
   }
 );
@@ -1635,15 +1635,65 @@ app.post('/api/admin/listings', requireAdmin, (req, res) => {
   res.status(201).json(serializeListing(created));
 });
 
+function normalizeBulkCode(raw = '') {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return null;
+  const gs = s.match(/^GS#?(\d{1,6})$/i);
+  if (gs) return `GS${gs[1].padStart(4, '0')}`;
+  if (/^[A-Z]{2,6}\d{2,6}$/.test(s)) return s;
+  return null;
+}
+
 function detectBulkCodeFromFilename(filename = '') {
-  const base = String(filename).split(/[\\/]/).pop() || '';
+  const full = String(filename || '');
+  const base = full.split(/[\\/]/).pop() || '';
   const fromPoster = parsePosterFilename(base);
   if (fromPoster.code) return { code: fromPoster.code.toUpperCase(), price: fromPoster.price };
-  const gsMatch = base.match(/GS#?(\d{2,6})/i);
+  const gsMatch = full.match(/GS#?(\d{2,6})/i);
   if (gsMatch) return { code: `GS${gsMatch[1].padStart(4, '0')}`, price: null };
   const numMatch = base.match(/(?:^|[_\-\s])(\d{3,4})(?:\D|$)/);
   if (numMatch) return { code: `GS${numMatch[1].padStart(4, '0')}`, price: null };
   return { code: null, price: null };
+}
+
+function isDetailJsonObj(obj) {
+  return Boolean(obj && typeof obj === 'object' && !Array.isArray(obj) && Array.isArray(obj.items) && typeof obj.steps === 'object');
+}
+
+function isPriceJsonObj(obj, filename = '') {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  if (obj.listing && typeof obj.listing === 'object') return true;
+  if (
+    'price_cash' in obj ||
+    'allow_installment' in obj ||
+    'installment_down' in obj ||
+    'installment_monthly' in obj ||
+    'rank_label' in obj ||
+    'bind_status' in obj
+  ) {
+    return true;
+  }
+  return /^price_/i.test(String(filename).split(/[\\/]/).pop() || '');
+}
+
+function ingestBulkJsonEntry(entry, filename, fallbackCode, ensureGroup) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  const rawCode =
+    normalizeBulkCode(entry?.account || entry?.code || entry?.listing?.account || entry?.listing?.code) ||
+    fallbackCode;
+  if (!rawCode) return false;
+
+  if (isDetailJsonObj(entry)) {
+    const g = ensureGroup(rawCode);
+    g.infoPayloads.push({ filename, data: entry });
+    return true;
+  }
+  if (isPriceJsonObj(entry, filename)) {
+    const g = ensureGroup(rawCode);
+    g.priceObj = entry.listing && typeof entry.listing === 'object' ? entry.listing : entry;
+    return true;
+  }
+  return false;
 }
 
 function detectBulkStatusFromFilename(filename = '') {
@@ -1657,7 +1707,7 @@ app.post(
   '/api/admin/listings/bulk-import',
   requireAdmin,
   adminActionLimiter,
-  uploadBulkMemory.array('files', 150),
+  uploadBulkMemory.array('files', 300),
   async (req, res) => {
     try {
       const files = req.files || [];
@@ -1698,7 +1748,7 @@ app.post(
           const st = detectBulkStatusFromFilename(file.originalname);
           if (st !== 'available') g.filenameStatus = st;
         } else {
-          // Parse JSON file (either INFO/handoff JSON or Price JSON)
+          // Parse JSON file (detail.json / handoff.json, Price JSON, or batch arrays/maps)
           let parsed;
           try {
             parsed = JSON.parse(file.buffer.toString('utf8').replace(/^\uFEFF/, ''));
@@ -1707,26 +1757,39 @@ app.post(
             continue;
           }
 
-          const isHandoff = Array.isArray(parsed?.items) && typeof parsed?.steps === 'object';
-          const isPrice =
-            Boolean(parsed?.listing && typeof parsed.listing === 'object') ||
-            /^price_/i.test(file.originalname) ||
-            ('price_cash' in (parsed || {}));
+          const fileCode = detectBulkCodeFromFilename(file.originalname).code;
+          let matchedAny = false;
 
-          const rawCode =
-            String(parsed?.account || parsed?.listing?.account || '').trim().toUpperCase() ||
-            detectBulkCodeFromFilename(file.originalname).code;
-
-          if (!rawCode) {
-            unmatched.push(file.originalname);
-            continue;
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              if (ingestBulkJsonEntry(item, file.originalname, null, ensureGroup)) {
+                matchedAny = true;
+              }
+            }
+          } else if (parsed && typeof parsed === 'object') {
+            if (isDetailJsonObj(parsed) || isPriceJsonObj(parsed, file.originalname)) {
+              matchedAny = ingestBulkJsonEntry(parsed, file.originalname, fileCode, ensureGroup);
+            } else if (Array.isArray(parsed.listings) || Array.isArray(parsed.accounts)) {
+              const list = Array.isArray(parsed.listings) ? parsed.listings : parsed.accounts;
+              for (const item of list) {
+                if (ingestBulkJsonEntry(item, file.originalname, null, ensureGroup)) {
+                  matchedAny = true;
+                }
+              }
+            } else {
+              // Support map keyed by GS code: { "GS0001": { price_cash: 1500, ... }, ... }
+              for (const [k, v] of Object.entries(parsed)) {
+                const keyCode = normalizeBulkCode(k);
+                if (keyCode && v && typeof v === 'object') {
+                  if (ingestBulkJsonEntry(v, file.originalname, keyCode, ensureGroup)) {
+                    matchedAny = true;
+                  }
+                }
+              }
+            }
           }
-          const g = ensureGroup(rawCode);
-          if (isHandoff) {
-            g.infoPayloads.push({ filename: file.originalname, data: parsed });
-          } else if (isPrice) {
-            g.priceObj = parsed.listing && typeof parsed.listing === 'object' ? parsed.listing : parsed;
-          } else {
+
+          if (!matchedAny) {
             unmatched.push(file.originalname);
           }
         }
