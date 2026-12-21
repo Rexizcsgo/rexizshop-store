@@ -38,6 +38,7 @@ import FlashSaleSection, {
   parseFlashSaleConfig,
   getFlashSalePhase,
   getFlashSaleDisplayPrice,
+  getFlashSaleEntryPrice,
   buildTftRandomVirtualItems,
 } from '../components/FlashSaleSection.jsx';
 import RecentSalesSection from '../components/RecentSalesSection.jsx';
@@ -1152,12 +1153,34 @@ export default function StorefrontPage({
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
                 {[...filteredAndSortedGs]
                   .sort((a, b) => {
-                    const af = isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', a.code) ? 1 : 0;
-                    const bf = isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', b.code) ? 1 : 0;
+                    const af =
+                      a.status === 'available' &&
+                      isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', a.code)
+                        ? 1
+                        : 0;
+                    const bf =
+                      b.status === 'available' &&
+                      isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', b.code)
+                        ? 1
+                        : 0;
                     return bf - af;
                   })
                   .map((item) => {
-                    const isFs = isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', item.code);
+                    const isFs =
+                      item.status === 'available' &&
+                      isItemInFlashSale(settings?.flash_sale_json, 'golden_spatula', item.code);
+                    const gsFlashPrice =
+                      item.status === 'sold'
+                        ? getFlashSaleEntryPrice(
+                            settings?.flash_sale_json,
+                            'golden_spatula',
+                            item.code
+                          )
+                        : getFlashSaleDisplayPrice(
+                            settings?.flash_sale_json,
+                            'golden_spatula',
+                            item.code
+                          );
                     return (
                       <div key={item.id} className="relative h-full">
                         {isFs && (
@@ -1168,11 +1191,7 @@ export default function StorefrontPage({
                         <GsListingCard
                           listing={item}
                           minInstallmentPrice={minInstallmentPrice}
-                          flashSalePrice={getFlashSaleDisplayPrice(
-                            settings?.flash_sale_json,
-                            'golden_spatula',
-                            item.code
-                          )}
+                          flashSalePrice={gsFlashPrice}
                           onSelect={handleOpenGsDetail}
                         />
                       </div>
@@ -1288,7 +1307,11 @@ export default function StorefrontPage({
                     <span className="pointer-events-none absolute -top-2 left-2 z-20 inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2 py-0.5 text-[9px] font-black text-white shadow-lg shadow-rose-500/30">
                       ⚡ FLASH SALE
                     </span>
-                    <TftChibiCard chibi={vChibi} onSelect={handleOpenTftDetail} />
+                    <TftChibiCard
+                      chibi={vChibi}
+                      flashSaleConfigRaw={settings?.flash_sale_json}
+                      onSelect={handleOpenTftDetail}
+                    />
                   </div>
                 ))}
                 {[...tftChibis]

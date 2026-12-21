@@ -47,6 +47,7 @@ export const api = {
   // Public
   getPublicSettings: () => request('/api/public/settings'),
   getRecentSales: () => request('/api/public/recent-sales'),
+  getRecentRestocks: () => request('/api/public/recent-restocks'),
   getListings: (params = {}) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {

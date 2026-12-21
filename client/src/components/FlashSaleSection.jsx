@@ -145,6 +145,19 @@ export function getFlashSaleDisplayPrice(configRaw, game, refId) {
   return getActiveFlashSalePrice(configRaw, game, refId);
 }
 
+export function getFlashSaleEntryPrice(configRaw, game, refId) {
+  const cfg = parseFlashSaleConfig(configRaw);
+  const want = String(refId || '').toUpperCase();
+  const match = (cfg.items || []).find(
+    (it) =>
+      it &&
+      it.game === game &&
+      String(it.ref_id || '').toUpperCase() === want
+  );
+  const sp = Number(match?.sale_price || 0);
+  return Number.isFinite(sp) && sp > 0 ? sp : null;
+}
+
 export function buildTftRandomVirtualItems(configRaw, tftChibis = [], flashUsedToday = 0) {
   const cfg = parseFlashSaleConfig(configRaw);
   if (!cfg.enabled) return [];
@@ -215,7 +228,7 @@ export function computePoolStockCount(tftChibis = [], sourceIds = []) {
   );
 }
 
-function getCountdownParts(targetMs, nowMs) {
+export function getCountdownParts(targetMs, nowMs) {
   if (!targetMs || !Number.isFinite(targetMs)) return null;
   const diff = Math.max(0, targetMs - nowMs);
   const totalSec = Math.floor(diff / 1000);
@@ -351,7 +364,7 @@ export default function FlashSaleSection({
 
       if (entry.game === 'golden_spatula') {
         const item = gsMap.get(String(entry.ref_id || '').toUpperCase());
-        if (!item) return null;
+        if (!item || item.status !== 'available') return null;
         const origPrice = Number(item.price_cash) || 0;
         const pct =
           origPrice > salePrice && salePrice > 0
@@ -368,14 +381,14 @@ export default function FlashSaleSection({
           pct,
           useTimer,
           itemLive,
-          soldOut: forceSoldOut || item.status !== 'available',
+          soldOut: forceSoldOut,
           onClick: () => onSelectGs?.(item),
         };
       }
 
       if (entry.game === 'roblox') {
         const item = rbMap.get(String(entry.ref_id || '').toUpperCase());
-        if (!item) return null;
+        if (!item || item.status !== 'available') return null;
         const origPrice = Number(item.price_cash) || 0;
         const pct =
           origPrice > salePrice && salePrice > 0
@@ -392,7 +405,7 @@ export default function FlashSaleSection({
           pct,
           useTimer,
           itemLive,
-          soldOut: forceSoldOut || item.status !== 'available',
+          soldOut: forceSoldOut,
           onClick: () => onSelectRoblox?.(item),
         };
       }

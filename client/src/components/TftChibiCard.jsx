@@ -1,12 +1,40 @@
-import { ShoppingCart } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ShoppingCart, Clock } from 'lucide-react';
 import { formatPoints } from '../api.js';
+import {
+  parseFlashSaleConfig,
+  getFlashSalePhase,
+  getCountdownParts,
+} from './FlashSaleSection.jsx';
 
-export default function TftChibiCard({ chibi, flashSalePrice = null, onSelect }) {
+export default function TftChibiCard({
+  chibi,
+  flashSalePrice = null,
+  flashSaleConfigRaw = '',
+  onSelect,
+}) {
+  const showFlashTimer = Boolean(chibi?.is_flash_random && chibi?.use_timer && flashSaleConfigRaw);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!showFlashTimer) return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [showFlashTimer]);
+
+  const fsCfg = showFlashTimer ? parseFlashSaleConfig(flashSaleConfigRaw) : null;
+  const fsPhaseInfo = fsCfg ? getFlashSalePhase(fsCfg, nowMs) : null;
+  const fsCountdown =
+    fsPhaseInfo && fsPhaseInfo.targetMs ? getCountdownParts(fsPhaseInfo.targetMs, nowMs) : null;
+  const fsIsLiveNow = showFlashTimer
+    ? fsPhaseInfo?.phase === 'active'
+    : Boolean(chibi.flash_is_live);
+
   const stockCount = Number(chibi.stock_count || 0);
   const inStock = Boolean(chibi.in_stock) && stockCount > 0;
   const origPrice = Number(chibi.price_cash || 0);
   const activeSalePrice = chibi.is_flash_random
-    ? chibi.flash_is_live
+    ? fsIsLiveNow
       ? Number(chibi.flash_sale_price || 0)
       : null
     : Number(flashSalePrice || 0) || null;
@@ -66,6 +94,24 @@ export default function TftChibiCard({ chibi, flashSalePrice = null, onSelect })
         </div>
 
         <div className="mt-auto space-y-2 pt-1.5 border-t border-slate-800/80">
+          {showFlashTimer && fsCountdown && !chibi.quota_exhausted && (
+            <div
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-extrabold ${
+                fsIsLiveNow
+                  ? 'border-rose-500/45 bg-rose-500/15 text-rose-300'
+                  : 'border-amber-400/45 bg-amber-400/15 text-amber-200'
+              }`}
+            >
+              <Clock className="h-2.5 w-2.5 shrink-0" />
+              <span>
+                {fsIsLiveNow ? 'เหลือ' : 'ลดใน'}{' '}
+                {fsCountdown.d > 0 ? `${fsCountdown.d}ว ` : ''}
+                {String(fsCountdown.h).padStart(2, '0')}:
+                {String(fsCountdown.m).padStart(2, '0')}:
+                {String(fsCountdown.s).padStart(2, '0')}
+              </span>
+            </div>
+          )}
           {hasDiscount && (
             <div className="inline-block rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2 py-0.5 text-[9px] font-black text-white shadow">
               สินค้ากำลังลด {discountPct}%

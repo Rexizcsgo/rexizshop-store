@@ -258,6 +258,7 @@ export default function AdminPage() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [tftCostCfg, setTftCostCfg] = useState({
     rentals: [],
+    signup_logs: [],
     extra_signup_total: '',
     signup_cost_per_id: '',
     note: '',
@@ -267,6 +268,12 @@ export default function AdminPage() {
     cost: '',
     start_date: '',
     expires_at: '',
+  });
+  const [signupForm, setSignupForm] = useState({
+    label: '',
+    cost: '',
+    account_count: '',
+    date: '',
   });
   const [savingTftCostCfg, setSavingTftCostCfg] = useState(false);
   const [flashSaleCfg, setFlashSaleCfg] = useState({
@@ -372,14 +379,27 @@ export default function AdminPage() {
             },
           ];
         }
+        let signupLogs = Array.isArray(parsedCost.signup_logs) ? parsedCost.signup_logs : [];
+        if (signupLogs.length === 0 && Number(parsedCost.extra_signup_total) > 0) {
+          signupLogs = [
+            {
+              id: 'legacy-signup-1',
+              label: 'ค่าสมัคร/ซื้อไอดี (ยอดเดิม)',
+              cost: Number(parsedCost.extra_signup_total) || 0,
+              account_count: 0,
+              date: '',
+            },
+          ];
+        }
         setTftCostCfg({
           rentals,
+          signup_logs: signupLogs,
           extra_signup_total: parsedCost.extra_signup_total ? String(parsedCost.extra_signup_total) : '',
           signup_cost_per_id: parsedCost.signup_cost_per_id ? String(parsedCost.signup_cost_per_id) : '',
           note: String(parsedCost.note || ''),
         });
       } catch {
-        setTftCostCfg({ rentals: [], extra_signup_total: '', signup_cost_per_id: '', note: '' });
+        setTftCostCfg({ rentals: [], signup_logs: [], extra_signup_total: '', signup_cost_per_id: '', note: '' });
       }
       setFlashSaleCfg(parseFlashSaleConfig(setData?.flash_sale_json));
       const chibisList = tftData.chibis || [];
@@ -708,9 +728,41 @@ export default function AdminPage() {
     setDdcForm({ label: '', cost: '', start_date: '', expires_at: '' });
   };
 
+  const handleAddSignupLog = () => {
+    const costNum = Math.max(0, Number(signupForm.cost) || 0);
+    const accNum = Math.max(0, Math.round(Number(signupForm.account_count) || 0));
+    if (costNum <= 0) {
+      showToast('กรุณากรอกค่าสมัคร/ซื้อไอดีที่มากกว่า 0', 'error');
+      return;
+    }
+    const todayTh = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    const nextItem = {
+      id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label:
+        String(signupForm.label || '').trim() ||
+        `ซื้อ/สมัครไอดี #${(tftCostCfg.signup_logs?.length || 0) + 1}`,
+      cost: costNum,
+      account_count: accNum,
+      date: String(signupForm.date || '').trim() || todayTh,
+    };
+    setTftCostCfg((prev) => ({
+      ...prev,
+      signup_logs: [...(prev.signup_logs || []), nextItem],
+    }));
+    setSignupForm({ label: '', cost: '', account_count: '', date: '' });
+  };
+
   const handleSaveTftUnitCost = async () => {
     setSavingTftCostCfg(true);
     try {
+      const cleanSignupLogs = (tftCostCfg.signup_logs || []).map((s) => ({
+        id: String(s.id || ''),
+        label: String(s.label || '').trim(),
+        cost: Math.max(0, Number(s.cost) || 0),
+        account_count: Math.max(0, Math.round(Number(s.account_count) || 0)),
+        date: String(s.date || '').trim(),
+      }));
+      const signupLogsTotal = cleanSignupLogs.reduce((sum, s) => sum + s.cost, 0);
       const payload = {
         rentals: (tftCostCfg.rentals || []).map((r) => ({
           id: String(r.id || ''),
@@ -719,7 +771,8 @@ export default function AdminPage() {
           start_date: String(r.start_date || '').trim(),
           expires_at: String(r.expires_at || '').trim(),
         })),
-        extra_signup_total: Math.max(0, Number(tftCostCfg.extra_signup_total) || 0),
+        signup_logs: cleanSignupLogs,
+        extra_signup_total: signupLogsTotal,
         signup_cost_per_id: Math.max(0, Number(tftCostCfg.signup_cost_per_id) || 0),
         note: String(tftCostCfg.note || '').trim(),
       };
@@ -2519,10 +2572,20 @@ export default function AdminPage() {
                     {(tftCostCfg.rentals || []).length > 0 && (
                       <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                         {tftCostCfg.rentals.map((r, idx) => {
-                          const expMs = r.expires_at ? Date.parse(`${r.expires_at}T23:59:59+07:00`) : NaN;
-                          const daysLeft = Number.isFinite(expMs)
-                            ? Math.ceil((expMs - Date.now()) / (24 * 60 * 60 * 1000))
-                            : null;
+                          const dm = String(r.expires_at || '')
+                            .trim()
+                            .match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                          let daysLeft = null;
+                          if (dm) {
+                            const thNow = new Date(Date.now() + 7 * 3600 * 1000);
+                            const todayUtc = Date.UTC(
+                              thNow.getUTCFullYear(),
+                              thNow.getUTCMonth(),
+                              thNow.getUTCDate()
+                            );
+                            const expUtc = Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]));
+                            daysLeft = Math.round((expUtc - todayUtc) / (24 * 60 * 60 * 1000));
+                          }
                           return (
                             <div
                               key={r.id || idx}
@@ -2548,7 +2611,11 @@ export default function AdminPage() {
                                           : 'bg-emerald-500/15 text-emerald-300'
                                       }`}
                                     >
-                                      {daysLeft < 0 ? 'หมดอายุแล้ว' : `เหลือ ${daysLeft} วัน`}
+                                      {daysLeft < 0
+                                        ? 'หมดอายุแล้ว'
+                                        : daysLeft === 0
+                                          ? 'หมดวันนี้'
+                                          : `เหลือ ${daysLeft} วัน`}
                                     </span>
                                   )}
                                 </div>
@@ -2572,39 +2639,117 @@ export default function AdminPage() {
                       </div>
                     )}
 
-                    {/* Extra Signup Cost Inputs */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-slate-400">
-                          ค่าสมัครไอดีรวมเพิ่มเติม (บาท)
-                        </label>
+                    {/* Add Signup / Account Purchase Log Row (like DDC) */}
+                    <div className="rounded-xl border border-slate-800 bg-[#080c14] p-3 space-y-2">
+                      <div className="text-[11px] font-bold text-emerald-300">
+                        + เพิ่มค่าสมัคร / ซื้อไอดีเปล่าเพิ่มเติม (เก็บประวัติ + จำนวนไอดีที่ได้)
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={signupForm.label}
+                          onChange={(e) => setSignupForm({ ...signupForm, label: e.target.value })}
+                          placeholder="รายการ เช่น ซื้อไอดีไก่ / ค่าเมล"
+                          className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
                         <input
                           type="number"
                           min="0"
-                          value={tftCostCfg.extra_signup_total}
-                          onChange={(e) =>
-                            setTftCostCfg({ ...tftCostCfg, extra_signup_total: e.target.value })
-                          }
-                          placeholder="เช่น ค่าเมล/พร็อกซีรวม 500"
-                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                          value={signupForm.cost}
+                          onChange={(e) => setSignupForm({ ...signupForm, cost: e.target.value })}
+                          placeholder="จำนวนเงิน (บาท) เช่น 1050"
+                          className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                         />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-slate-400">
-                          หรือค่าสมัครต่อ 1 ไอดี (บาท/ตัว)
-                        </label>
                         <input
                           type="number"
                           min="0"
-                          step="0.5"
-                          value={tftCostCfg.signup_cost_per_id}
+                          value={signupForm.account_count}
                           onChange={(e) =>
-                            setTftCostCfg({ ...tftCostCfg, signup_cost_per_id: e.target.value })
+                            setSignupForm({ ...signupForm, account_count: e.target.value })
                           }
-                          placeholder="เช่น 5"
-                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                          placeholder="จำนวนไอดีที่ได้ (ไอดี) เช่น 200"
+                          className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                        <input
+                          type="date"
+                          value={signupForm.date}
+                          onChange={(e) => setSignupForm({ ...signupForm, date: e.target.value })}
+                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                         />
                       </div>
+                      <button
+                        type="button"
+                        onClick={handleAddSignupLog}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        เพิ่มรายการค่าสมัคร / ซื้อไอดี
+                      </button>
+                    </div>
+
+                    {/* List of Signup / Account Purchase Logs */}
+                    {(tftCostCfg.signup_logs || []).length > 0 && (
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                        {tftCostCfg.signup_logs.map((s, idx) => {
+                          const accCnt = Number(s.account_count) || 0;
+                          const unitP = accCnt > 0 ? (Number(s.cost) || 0) / accCnt : null;
+                          return (
+                            <div
+                              key={s.id || idx}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-white truncate">
+                                  {s.label} —{' '}
+                                  <span className="text-emerald-300">
+                                    ฿{Number(s.cost || 0).toLocaleString('th-TH')}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 flex flex-wrap items-center gap-1.5">
+                                  {accCnt > 0 && (
+                                    <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-bold text-cyan-300">
+                                      ได้ {accCnt.toLocaleString('th-TH')} ไอดี
+                                      {unitP !== null ? ` (฿${unitP.toFixed(2)}/ไอดี)` : ''}
+                                    </span>
+                                  )}
+                                  <span>{s.date || 'ไม่ระบุวันที่'}</span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTftCostCfg((prev) => ({
+                                    ...prev,
+                                    signup_logs: prev.signup_logs.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                                className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15"
+                                title="ลบรายการค่าสมัคร"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Per-ID Optional Cost */}
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                        หรือบวกค่าสมัครเพิ่มต่อ 1 ไอดี (บาท/ตัว • ไม่บังคับ)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={tftCostCfg.signup_cost_per_id}
+                        onChange={(e) =>
+                          setTftCostCfg({ ...tftCostCfg, signup_cost_per_id: e.target.value })
+                        }
+                        placeholder="เช่น 5"
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                      />
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
@@ -2639,7 +2784,15 @@ export default function AdminPage() {
                         (s, r) => s + (Number(r.cost) || 0),
                         0
                       );
-                      const pool = rentalsTotal + (Number(tftCostCfg.extra_signup_total) || 0);
+                      const signupLogsTotal = (tftCostCfg.signup_logs || []).reduce(
+                        (s, r) => s + (Number(r.cost) || 0),
+                        0
+                      );
+                      const signupAccTotal = (tftCostCfg.signup_logs || []).reduce(
+                        (s, r) => s + (Number(r.account_count) || 0),
+                        0
+                      );
+                      const pool = rentalsTotal + signupLogsTotal;
                       const perIdExtra = Number(tftCostCfg.signup_cost_per_id) || 0;
                       const previewAvg =
                         pool > 0 || perIdExtra > 0
@@ -2649,13 +2802,21 @@ export default function AdminPage() {
                         <div className="rounded-xl border border-amber-400/35 bg-amber-400/10 p-3.5 space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
                             <span className="text-slate-300">
-                              รวมค่าเช่าเครื่อง ({tftCostCfg.rentals?.length || 0} เครื่อง) + ค่าสมัครรวม:
+                              รวมค่าเช่าเครื่อง ({tftCostCfg.rentals?.length || 0} เครื่อง) + ค่าสมัคร ({tftCostCfg.signup_logs?.length || 0} รายการ):
                             </span>
                             <span className="font-bold text-cyan-300">
                               ฿{pool.toLocaleString('th-TH')}
                               {perIdExtra > 0 ? ` (+฿${perIdExtra}/ไอดี)` : ''}
                             </span>
                           </div>
+                          {signupAccTotal > 0 && (
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-slate-300">จำนวนไอดีที่ซื้อ/สมัครรวม:</span>
+                              <span className="font-bold text-emerald-300">
+                                {signupAccTotal.toLocaleString('th-TH')} ไอดี (฿{signupLogsTotal.toLocaleString('th-TH')})
+                              </span>
+                            </div>
+                          )}
                           <div className="flex items-center justify-between text-xs">
                             <span className="text-slate-300">หารจำนวนไอดี TFT ในเว็บทั้งหมด:</span>
                             <span className="font-bold text-white">

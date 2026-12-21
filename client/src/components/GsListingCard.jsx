@@ -6,11 +6,12 @@ export default function GsListingCard({ listing, minInstallmentPrice, flashSaleP
   const isReserved = listing.status === 'reserved';
   const isMutedCard = isSold || isReserved;
   const canInstallment = isInstallmentAllowed(listing, minInstallmentPrice);
-  const hasFlashDiscount =
-    !isSold &&
+  const hasValidFlashPrice =
     Number.isFinite(Number(flashSalePrice)) &&
     Number(flashSalePrice) > 0 &&
     Number(flashSalePrice) < Number(listing.price_cash || 0);
+  const hasFlashDiscount = !isSold && hasValidFlashPrice;
+  const soldAtFlashPrice = isSold && hasValidFlashPrice;
 
   const chars = listing.counts?.characters || {};
   const arena = listing.counts?.arena || {};
@@ -141,7 +142,13 @@ export default function GsListingCard({ listing, minInstallmentPrice, flashSaleP
           <div className="flex items-end justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-slate-400">
-                <span>{hasFlashDiscount ? 'ราคา Flash Sale' : 'ราคาสด'}</span>
+                <span>
+                  {hasFlashDiscount
+                    ? 'ราคา Flash Sale'
+                    : soldAtFlashPrice
+                      ? 'ราคาขาย (Flash Sale)'
+                      : 'ราคาสด'}
+                </span>
                 {hasFlashDiscount && (
                   <span className="rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-1.5 py-0.5 text-[9px] font-black text-white">
                     สินค้ากำลังลด{' '}
@@ -160,12 +167,16 @@ export default function GsListingCard({ listing, minInstallmentPrice, flashSaleP
                   </span>
                 )}
               </div>
-              {hasFlashDiscount ? (
+              {hasFlashDiscount || soldAtFlashPrice ? (
                 <div className="flex items-baseline gap-1.5">
                   <span className="text-xs text-slate-500 line-through">
                     {formatBaht(listing.price_cash)}
                   </span>
-                  <span className="font-display text-lg font-extrabold text-amber-300">
+                  <span
+                    className={`font-display text-lg font-extrabold ${
+                      soldAtFlashPrice ? 'text-slate-300' : 'text-amber-300'
+                    }`}
+                  >
                     {formatBaht(flashSalePrice)}
                   </span>
                 </div>

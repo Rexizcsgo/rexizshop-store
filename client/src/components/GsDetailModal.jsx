@@ -14,7 +14,7 @@ import {
   Map,
 } from 'lucide-react';
 import { formatBaht, isInstallmentAllowed } from '../api.js';
-import { getFlashSaleDisplayPrice } from './FlashSaleSection.jsx';
+import { getFlashSaleDisplayPrice, getFlashSaleEntryPrice } from './FlashSaleSection.jsx';
 import LightboxModal from './LightboxModal.jsx';
 
 function getItemRarity(item) {
@@ -95,11 +95,17 @@ export default function GsDetailModal({
   const isReserved = listing.status === 'reserved';
   const isRoblox = listing.game === 'roblox';
   const canInstallment = !isRoblox && isInstallmentAllowed(listing, minInstallmentPrice);
-  const flashPrice = getFlashSaleDisplayPrice(
-    flashSaleConfigRaw,
-    isRoblox ? 'roblox' : 'golden_spatula',
-    listing.code
-  );
+  const flashPrice = isSold
+    ? getFlashSaleEntryPrice(
+        flashSaleConfigRaw,
+        isRoblox ? 'roblox' : 'golden_spatula',
+        listing.code
+      )
+    : getFlashSaleDisplayPrice(
+        flashSaleConfigRaw,
+        isRoblox ? 'roblox' : 'golden_spatula',
+        listing.code
+      );
   const isFlashDiscount = Boolean(flashPrice && flashPrice < Number(listing.price_cash || 0));
   const displayPrice = isFlashDiscount ? flashPrice : listing.price_cash;
 

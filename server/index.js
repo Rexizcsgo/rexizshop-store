@@ -483,15 +483,33 @@ app.get('/api/public/recent-sales', (_req, res) => {
         sold_at: o.created_at,
       });
     }
+    const flashPriceMap = new Map();
+    try {
+      const fsCfg = JSON.parse(getSetting('flash_sale_json', '{}') || '{}');
+      for (const entry of Array.isArray(fsCfg.items) ? fsCfg.items : []) {
+        if ((entry?.game === 'golden_spatula' || entry?.game === 'roblox') && entry?.ref_id) {
+          const sp = Number(entry.sale_price || 0);
+          if (sp > 0) {
+            flashPriceMap.set(`${entry.game}:${String(entry.ref_id).toUpperCase()}`, sp);
+          }
+        }
+      }
+    } catch {
+      // ignore invalid flash_sale_json
+    }
     for (const l of recentSoldListings) {
+      const gKey = l.game === 'roblox' ? 'roblox' : 'golden_spatula';
+      const fsSp = flashPriceMap.get(`${gKey}:${String(l.code || '').toUpperCase()}`);
+      const origPrice = Number(l.price_cash || 0);
+      const useFlash = Boolean(fsSp && fsSp > 0 && (origPrice <= 0 || fsSp < origPrice));
       items.push({
         id: `lst-${l.id}`,
-        game: l.game === 'roblox' ? 'roblox' : 'golden_spatula',
-        game_label: l.game === 'roblox' ? 'Roblox' : 'Golden Spatula',
+        game: gKey,
+        game_label: gKey === 'roblox' ? 'Roblox' : 'Golden Spatula',
         title: `${l.code} — ${l.title}`,
-        is_flash: false,
+        is_flash: useFlash,
         buyer: 'ลูกค้าหน้าร้าน',
-        price: Number(l.price_cash || 0),
+        price: useFlash ? fsSp : origPrice,
         unit: 'baht',
         sold_at: l.sold_time,
       });
@@ -516,6 +534,66 @@ app.get('/api/public/recent-sales', (_req, res) => {
     }
 
     items.sort((a, b) => Date.parse(b.sold_at || 0) - Date.parse(a.sold_at || 0));
+    res.json({ items: items.slice(0, 12) });
+  } catch (err) {
+    res.json({ items: [] });
+  }
+});
+
+app.get('/api/public/recent-restocks', (_req, res) => {
+  try {
+    const recentTftRestocks = db
+      .prepare(
+        `SELECT
+           s.chibi_id,
+           c.name as chibi_name,
+           c.price_cash,
+           substr(s.created_at, 1, 10) as restock_day,
+           COUNT(*) as qty,
+           MAX(s.created_at) as restocked_at
+         FROM tft_stock_items s
+         JOIN tft_chibis c ON c.id = s.chibi_id
+         GROUP BY substr(s.created_at, 1, 10), s.chibi_id
+         ORDER BY restocked_at DESC
+         LIMIT 12`
+      )
+      .all();
+
+    const recentListingsAdded = db
+      .prepare(
+        `SELECT id, game, code, title, price_cash, created_at
+         FROM listings
+         ORDER BY created_at DESC, id DESC
+         LIMIT 12`
+      )
+      .all();
+
+    const items = [];
+    for (const r of recentTftRestocks) {
+      items.push({
+        id: `tft-rs-${r.chibi_id}-${r.restock_day}`,
+        game: 'tft',
+        game_label: 'TFT',
+        title: r.chibi_name,
+        qty: Number(r.qty || 1),
+        price: Number(r.price_cash || 0),
+        restocked_at: r.restocked_at,
+      });
+    }
+    for (const l of recentListingsAdded) {
+      const gKey = l.game === 'roblox' ? 'roblox' : 'golden_spatula';
+      items.push({
+        id: `lst-rs-${l.id}`,
+        game: gKey,
+        game_label: gKey === 'roblox' ? 'Roblox' : 'Golden Spatula',
+        title: `${l.code} — ${l.title}`,
+        qty: 1,
+        price: Number(l.price_cash || 0),
+        restocked_at: l.created_at,
+      });
+    }
+
+    items.sort((a, b) => Date.parse(b.restocked_at || 0) - Date.parse(a.restocked_at || 0));
     res.json({ items: items.slice(0, 12) });
   } catch (err) {
     res.json({ items: [] });
@@ -2858,6 +2936,7 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
   const manualTftUnitCost = Math.max(0, Number(getSetting('tft_unit_cost', '0')) || 0);
   let tftCostCfg = {
     rentals: [],
+    signup_logs: [],
     extra_signup_total: 0,
     signup_cost_per_id: 0,
     note: '',
@@ -2877,6 +2956,26 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
         },
       ];
     }
+    let signupLogs = Array.isArray(parsedCfg.signup_logs) ? parsedCfg.signup_logs : [];
+    if (signupLogs.length === 0 && Number(parsedCfg.extra_signup_total) > 0) {
+      signupLogs = [
+        {
+          id: 'legacy-signup-1',
+          label: 'ค่าสมัคร/ซื้อไอดี (ยอดเดิม)',
+          cost: Math.max(0, Number(parsedCfg.extra_signup_total) || 0),
+          account_count: 0,
+          date: '',
+        },
+      ];
+    }
+    const normalizedSignupLogs = signupLogs.map((s, i) => ({
+      id: String(s?.id || `sig-${i + 1}`),
+      label: String(s?.label || `ล็อตสมัคร/ซื้อไอดี #${i + 1}`).trim(),
+      cost: Math.max(0, Number(s?.cost) || 0),
+      account_count: Math.max(0, Math.round(Number(s?.account_count) || 0)),
+      date: String(s?.date || '').trim(),
+    }));
+    const computedExtraSignupTotal = normalizedSignupLogs.reduce((sum, s) => sum + s.cost, 0);
     tftCostCfg = {
       rentals: rentals.map((r, i) => ({
         id: String(r?.id || `ddc-${i + 1}`),
@@ -2885,7 +2984,8 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
         start_date: String(r?.start_date || '').trim(),
         expires_at: String(r?.expires_at || '').trim(),
       })),
-      extra_signup_total: Math.max(0, Number(parsedCfg.extra_signup_total) || 0),
+      signup_logs: normalizedSignupLogs,
+      extra_signup_total: computedExtraSignupTotal,
       signup_cost_per_id: Math.max(0, Number(parsedCfg.signup_cost_per_id) || 0),
       note: String(parsedCfg.note || '').trim(),
     };
@@ -2906,6 +3006,7 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
   const availableTftAccounts = Number(tftStockTotals?.available || 0);
   const soldTftAccounts = Number(tftStockTotals?.sold || 0);
   const totalRentalCost = tftCostCfg.rentals.reduce((sum, r) => sum + r.cost, 0);
+  const totalSignupAccounts = tftCostCfg.signup_logs.reduce((sum, s) => sum + s.account_count, 0);
   const totalPoolCost = totalRentalCost + tftCostCfg.extra_signup_total;
   const hasAutoRentalCost = totalPoolCost > 0 || tftCostCfg.signup_cost_per_id > 0;
   const avgPerIdFromPool = totalTftAccounts > 0 ? totalPoolCost / totalTftAccounts : 0;
@@ -2913,14 +3014,14 @@ app.get('/api/admin/dashboard', requireAdmin, (req, res) => {
     ? Math.round((avgPerIdFromPool + tftCostCfg.signup_cost_per_id) * 100) / 100
     : manualTftUnitCost;
 
-  const nowMs = Date.parse(`${defaultToday}T00:00:00+07:00`);
+  const todayParts = defaultToday.split('-').map(Number);
+  const todayUtcDay = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);
   const rentalsWithDays = tftCostCfg.rentals.map((r) => {
     let days_remaining = null;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(r.expires_at)) {
-      const expMs = Date.parse(`${r.expires_at}T23:59:59+07:00`);
-      if (Number.isFinite(expMs) && Number.isFinite(nowMs)) {
-        days_remaining = Math.ceil((expMs - nowMs) / (24 * 60 * 60 * 1000)) - 1;
-      }
+    const dm = String(r.expires_at || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dm) {
+      const expUtcDay = Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]));
+      days_remaining = Math.round((expUtcDay - todayUtcDay) / (24 * 60 * 60 * 1000));
     }
     return { ...r, days_remaining };
   });

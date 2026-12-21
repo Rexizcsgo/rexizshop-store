@@ -15,9 +15,16 @@ import {
   History,
   Info,
   Zap,
+  Clock,
 } from 'lucide-react';
 import { api, formatPoints } from '../api.js';
-import { getActiveFlashSalePrice } from './FlashSaleSection.jsx';
+import {
+  getActiveFlashSalePrice,
+  parseFlashSaleConfig,
+  getFlashSalePhase,
+  getCountdownParts,
+  getFlashSaleScheduleText,
+} from './FlashSaleSection.jsx';
 
 export default function TftDetailModal({
   chibi,
@@ -35,6 +42,9 @@ export default function TftDetailModal({
   const [error, setError] = useState('');
   const [insufficient, setInsufficient] = useState(false);
   const [receipt, setReceipt] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const showFlashTimer = Boolean(chibi?.is_flash_random && chibi?.use_timer && flashSaleConfigRaw);
 
   useEffect(() => {
     setConfirming(false);
@@ -44,13 +54,27 @@ export default function TftDetailModal({
     setReceipt(null);
   }, [chibi?.id]);
 
+  useEffect(() => {
+    if (!showFlashTimer) return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [showFlashTimer]);
+
   if (!chibi) return null;
+
+  const fsCfg = showFlashTimer ? parseFlashSaleConfig(flashSaleConfigRaw) : null;
+  const fsPhaseInfo = fsCfg ? getFlashSalePhase(fsCfg, nowMs) : null;
+  const fsCountdown =
+    fsPhaseInfo && fsPhaseInfo.targetMs ? getCountdownParts(fsPhaseInfo.targetMs, nowMs) : null;
+  const fsIsLiveNow = showFlashTimer
+    ? fsPhaseInfo?.phase === 'active'
+    : Boolean(chibi.flash_is_live);
 
   const stockCount = Number(chibi.stock_count || 0);
   const inStock = Boolean(chibi.in_stock) && stockCount > 0;
   const origPrice = Number(chibi.price_cash || 0);
   const flashPrice = chibi.is_flash_random
-    ? chibi.flash_is_live
+    ? fsIsLiveNow
       ? Number(chibi.flash_sale_price || 0)
       : null
     : getActiveFlashSalePrice(flashSaleConfigRaw, 'tft', chibi.id);
@@ -214,6 +238,38 @@ export default function TftDetailModal({
               ) : (
                 /* ================= PRODUCT DETAIL & BUY VIEW ================= */
                 <>
+                  {showFlashTimer && fsCountdown && (
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                        fsIsLiveNow
+                          ? 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+                          : 'border-amber-400/45 bg-amber-400/15 text-amber-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <Clock className="h-4 w-4 shrink-0" />
+                        <span>
+                          {fsIsLiveNow
+                            ? 'กำลังลดราคา Flash Sale! เหลือเวลา:'
+                            : `จะเริ่มลดราคาเหลือ ${formatPoints(chibi.flash_sale_price || 1)} ในอีก:`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-lg bg-black/50 px-2.5 py-1 font-mono text-sm font-black tracking-wider text-white">
+                          {fsCountdown.d > 0 ? `${fsCountdown.d}ว ` : ''}
+                          {String(fsCountdown.h).padStart(2, '0')}:
+                          {String(fsCountdown.m).padStart(2, '0')}:
+                          {String(fsCountdown.s).padStart(2, '0')}
+                        </span>
+                        {fsCfg && (
+                          <span className="text-[10px] opacity-80">
+                            {getFlashSaleScheduleText(fsCfg)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {price > 0 && (
                     <div className="rounded-xl border border-slate-800 bg-[#090e1a] p-3.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
