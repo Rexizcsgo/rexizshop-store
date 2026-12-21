@@ -1399,6 +1399,16 @@ export default function StorefrontPage({
             loadingListings={robloxLoading}
             onSelectListing={handleOpenGsDetail}
             onContact={openContact}
+            user={user}
+            onOpenAuth={(mode = 'login') => {
+              setAuthModalMode(mode);
+              setAuthModalOpen(true);
+            }}
+            onOpenWallet={() => {
+              setWalletTab('topup');
+              setWalletOpen(true);
+            }}
+            onRefreshUser={loadUserSession}
           />
         )}
 

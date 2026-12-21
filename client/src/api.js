@@ -38,6 +38,7 @@ async function request(url, options = {}) {
   if (!res.ok) {
     const err = new Error((data && data.error) || `HTTP ${res.status}`);
     err.status = res.status;
+    err.data = data && typeof data === 'object' ? data : {};
     throw err;
   }
   return data;
@@ -159,6 +160,27 @@ export const api = {
     request('/api/tft/buy', { method: 'POST', userAuth: true, json: { chibi_id } }),
   buyFlashSaleItem: (flash_item_id) =>
     request('/api/flash-sale/buy', { method: 'POST', userAuth: true, json: { flash_item_id } }),
+
+  // Customer Roblox R+ Automation
+  getRplusStatus: () => request('/api/rplus/status'),
+  lookupRobloxUser: (q) => request(`/api/roblox/lookup?q=${encodeURIComponent(q)}`),
+  createRplusOrder: (payload) =>
+    request('/api/rplus/orders', { method: 'POST', userAuth: true, json: payload }),
+  getRplusOrder: (id) => request(`/api/rplus/orders/${encodeURIComponent(id)}`, { userAuth: true }),
+  getMyRplusOrders: () => request('/api/rplus/my-orders', { userAuth: true }),
+
+  // Admin Roblox R+ Automation
+  getAdminRplusOverview: () => request('/api/admin/rplus/overview', { auth: true }),
+  setAdminRplusPause: (paused) =>
+    request('/api/admin/rplus/pause', { method: 'POST', auth: true, json: { paused } }),
+  setAdminRplusWorkerSecret: (secret) =>
+    request('/api/admin/rplus/worker-secret', { method: 'POST', auth: true, json: { secret } }),
+  resolveAdminRplusJob: (id, action, reason_th = '') =>
+    request(`/api/admin/rplus/jobs/${encodeURIComponent(id)}/resolve`, {
+      method: 'POST',
+      auth: true,
+      json: { action, reason_th },
+    }),
 
   // Admin TFT Sync & Stock/Price Manager
   syncRiotChibis: () => request('/api/admin/tft/sync-riot', { method: 'POST', auth: true }),

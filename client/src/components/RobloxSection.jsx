@@ -20,6 +20,7 @@ import {
 import { ROBLOX_ICON_URL, ROBUX_ICON_URL } from './Navbar.jsx';
 import { formatBaht } from '../api.js';
 import { getFlashSaleDisplayPrice } from './FlashSaleSection.jsx';
+import RplusOrderBox from './RplusOrderBox.jsx';
 
 const DEFAULT_ROBLOX_CONFIG = {
   groups: [{ name: 'REXIZSHOP Group 1', url: 'https://www.roblox.com/groups/' }],
@@ -73,6 +74,10 @@ export default function RobloxSection({
   loadingListings = false,
   onSelectListing,
   onContact,
+  user = null,
+  onOpenAuth,
+  onOpenWallet,
+  onRefreshUser,
 }) {
   const navigate = useNavigate();
   const cfg = useMemo(
@@ -179,8 +184,8 @@ export default function RobloxSection({
           },
           {
             id: 'robux',
-            title: 'เติมโรบัค (ไม่อัตโนมัติ)',
-            desc: 'ลิงค์และเรทเติมโรกลุ่ม • เรทเติมโรพลัส (R+)',
+            title: 'เติมโรบัค (กลุ่ม • R+ อัตโนมัติ)',
+            desc: 'เติมโรกลุ่ม • เติมโรพลัส (R+ อัตโนมัติ 24 ชม.)',
             imgIcon: ROBUX_ICON_URL,
             iconBg: '',
           },
@@ -465,8 +470,8 @@ export default function RobloxSection({
               },
               {
                 id: 'rplus',
-                label: 'เรทเติมโรพลัส',
-                sub: `เรท ${rplusRate} R$/บาท • 16+ ไม่ติด Limit`,
+                label: 'เติมโรพลัส (R+ อัตโนมัติ)',
+                sub: `เรท ${rplusRate} R$/บาท • ส่งไว 24 ชม.`,
               },
             ].map((m) => {
               const active = robuxMethod === m.id;
@@ -617,125 +622,17 @@ export default function RobloxSection({
             </div>
           )}
 
-          {/* Method 2.2: R+ */}
+          {/* Method 2.2: R+ Automated */}
           {robuxMethod === 'rplus' && (
-            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <img src={ROBUX_ICON_URL} alt="Robux" className="h-9 w-9 shrink-0 object-contain" />
-                  <div>
-                    <h3 className="font-display text-lg font-bold text-white">
-                      เรทเติมโรพลัส (R+)
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      เรทปัจจุบัน:{' '}
-                      <strong className="text-cyan-300">1 บาท = {rplusRate} Robux</strong>
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowRplusGuide((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-400/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-400/25 transition"
-                >
-                  <HelpCircle className="h-4 w-4" />
-                  วิธีเช็กอายุ 16+ และ Limit Receiver
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 transition-transform ${showRplusGuide ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              </div>
-
-              <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-200">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
-                <div>
-                  <strong className="text-rose-300">หมายเหตุ (เงื่อนไขการเติมแบบ R+):</strong>{' '}
-                  {cfg.rplus_note}
-                </div>
-              </div>
-
-              {showRplusGuide && (
-                <div className="rounded-xl border border-amber-400/35 bg-[#080c14] p-4 text-xs sm:text-sm leading-relaxed text-slate-200 whitespace-pre-wrap">
-                  {cfg.rplus_check_guide}
-                </div>
-              )}
-
-              {/* Recommended Packages */}
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-slate-300">
-                  แพ็กเกจแนะนำ (กดเลือกเพื่อคำนวณทันที)
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-                  {cfg.rplus_packages.map((pkg) => {
-                    const rb = Math.floor(Number(pkg) * rplusRate);
-                    const active = Number(rplusBudget) === Number(pkg);
-                    return (
-                      <button
-                        key={pkg}
-                        type="button"
-                        onClick={() => setRplusBudget(String(pkg))}
-                        className={`rounded-xl border p-2.5 text-center transition ${
-                          active
-                            ? 'border-cyan-400 bg-cyan-500/20 shadow-sm shadow-cyan-500/20'
-                            : 'border-slate-800 bg-[#080c14] hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="font-display text-sm font-extrabold text-white">
-                          {Number(pkg).toLocaleString('th-TH')}฿
-                        </div>
-                        <div className="mt-0.5 text-[11px] font-bold text-cyan-300">
-                          {rb.toLocaleString('th-TH')} R$
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Custom Calculator */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 rounded-xl border border-slate-800 bg-[#080c14] p-4">
-                <div className="space-y-2">
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
-                    <Calculator className="h-4 w-4 text-cyan-400" />
-                    หรือระบุงบประมาณเอง (บาท)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={rplusBudget}
-                    onChange={(e) => setRplusBudget(e.target.value)}
-                    placeholder="เช่น 150"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm font-bold text-white outline-none focus:border-cyan-400"
-                  />
-                </div>
-                <div className="flex flex-col justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-4 text-center">
-                  <div className="mx-auto mb-1.5 inline-flex items-center rounded-full border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
-                    เรทปัจจุบัน: {rplusRate} R$/บาท
-                  </div>
-                  <div className="text-xs text-cyan-200">จำนวน Robux ที่จะได้รับ (R+)</div>
-                  <div className="mt-1 font-display text-3xl font-extrabold text-white">
-                    {calcRplusRobux.toLocaleString('th-TH')}{' '}
-                    <span className="text-base text-cyan-300">R$</span>
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-400">
-                    ({Number(rplusBudget || 0).toLocaleString('th-TH')} บาท × เรท {rplusRate})
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onContact(
-                    `สนใจเติม Robux แบบส่งพลัส (R+ — ไม่อัตโนมัติ)\nงบประมาณ: ${Number(rplusBudget || 0).toLocaleString('th-TH')} บาท (เรท ${rplusRate})\nได้รับ: ${calcRplusRobux.toLocaleString('th-TH')} R$\n(บัญชีอายุ 16+ และไม่ติด Limit Receiver)`
-                  )
-                }
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 py-3.5 font-display text-sm font-bold text-white shadow-lg shadow-cyan-500/25 hover:brightness-110 transition"
-              >
-                <MessageCircle className="h-5 w-5" />
-                สั่งซื้อ / ทักแชท (Facebook • Fanpage • Discord)
-              </button>
-            </div>
+            <RplusOrderBox
+              cfg={cfg}
+              rplusRate={rplusRate}
+              user={user}
+              onOpenAuth={onOpenAuth}
+              onOpenWallet={onOpenWallet}
+              onRefreshUser={onRefreshUser}
+              onContact={onContact}
+            />
           )}
         </div>
       )}

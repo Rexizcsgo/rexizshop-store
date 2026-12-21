@@ -685,7 +685,21 @@ export default function AccountPage({ section = 'overview' }) {
                               -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
                             </span>
                           </div>
-                          {ord.delivery_note && (() => {
+                          {ord.delivery_note && ord.item_code === 'RPLUS' ? (
+                            <div
+                              className={`rounded-xl px-3 py-2.5 border text-xs leading-relaxed ${
+                                ord.status === 'completed'
+                                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                                  : ord.status === 'partial_refunded' || ord.status === 'failed_refunded'
+                                    ? 'bg-amber-500/10 border-amber-500/35 text-amber-200'
+                                    : ord.status === 'needs_review'
+                                      ? 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                                      : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
+                              }`}
+                            >
+                              {ord.delivery_note}
+                            </div>
+                          ) : ord.delivery_note && (() => {
                             const parts = String(ord.delivery_note).split(':');
                             const hasCreds = parts.length >= 2 && parts[0].trim() && parts[1].trim();
                             const userPart = hasCreds ? parts[0].trim() : '';

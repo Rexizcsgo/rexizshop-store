@@ -51,6 +51,7 @@ import {
 import { parseRobloxConfig } from '../components/RobloxSection.jsx';
 import { parseFlashSaleConfig } from '../components/FlashSaleSection.jsx';
 import RichPostContent from '../components/RichPostContent.jsx';
+import AdminRplusPanel from '../components/AdminRplusPanel.jsx';
 
 const EMPTY_FORM = {
   id: null,
@@ -2127,6 +2128,7 @@ export default function AdminPage() {
     { id: 'listings', label: 'รายการไอดี', icon: List },
     { id: 'editor', label: form.id ? 'แก้ไขไอดี' : 'เพิ่มไอดี', icon: Plus },
     { id: 'tft', label: 'TFT สต็อก & ราคา', icon: Sparkles },
+    { id: 'rplus', label: 'คิว R+ อัตโนมัติ', icon: Zap },
     { id: 'roblox', label: 'ตั้งค่า Roblox', icon: Gamepad2 },
     { id: 'posts', label: `กิจกรรม & บทความ (${postsList.length})`, icon: BookOpen },
     { id: 'users', label: `สมาชิก (${usersList.length})`, icon: Users },
@@ -2205,6 +2207,9 @@ export default function AdminPage() {
       </header>
 
       <main className="mx-auto max-w-6xl px-3 sm:px-6 py-5">
+        {/* ==================== TAB R+: AUTOMATED ROBUX QUEUE ==================== */}
+        {tab === 'rplus' && <AdminRplusPanel onToast={showToast} />}
+
         {/* ==================== TAB 0: SALES & PROFIT DASHBOARD ==================== */}
         {tab === 'dashboard' && (
           <div className="space-y-6 max-w-5xl mx-auto">

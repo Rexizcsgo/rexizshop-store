@@ -48,6 +48,7 @@ import {
   extractTrueMoneyVoucherHash,
   redeemTrueMoneyVoucher,
 } from './topup.js';
+import { registerRplusRoutes } from './rplus.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3002);
@@ -3511,6 +3512,18 @@ app.get('/sitemap.xml', (req, res) => {
     .send(
       `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>`
     );
+});
+
+// ========================
+// ROBLOX R+ AUTOMATION ROUTES
+// ========================
+registerRplusRoutes(app, {
+  db,
+  getSetting,
+  setSetting,
+  requireUser,
+  requireAdmin,
+  createRateLimiter,
 });
 
 // ========================
