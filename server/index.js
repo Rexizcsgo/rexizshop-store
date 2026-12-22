@@ -3367,6 +3367,11 @@ function getSiteOrigin(req) {
   return `${proto}://${host}`;
 }
 
+// Discord domain verification
+app.get('/.well-known/discord', (_req, res) => {
+  res.type('text/plain').send('dh=7059e435babd4e03254a90fb45085ad1aaecd75c');
+});
+
 app.get('/robots.txt', (req, res) => {
   const origin = getSiteOrigin(req);
   res.type('text/plain').send(
