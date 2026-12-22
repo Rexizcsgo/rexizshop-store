@@ -51,6 +51,7 @@ export default function RplusOrderBox({
   const [candidates, setCandidates] = useState([]);
   const [showCandidates, setShowCandidates] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState(null);
+  const [profileConfirmed, setProfileConfirmed] = useState(false);
   const [contactInfo, setContactInfo] = useState('');
 
   // Checkboxes
@@ -131,6 +132,7 @@ export default function RplusOrderBox({
   // Debounced Roblox lookup
   const runLookup = useCallback(async (rawName) => {
     const q = String(rawName || '').trim().replace(/^@+/, '');
+    setProfileConfirmed(false);
     if (q.length < 2) {
       setExactMatch(null);
       setCandidates([]);
@@ -166,6 +168,7 @@ export default function RplusOrderBox({
   }, []);
 
   useEffect(() => {
+    if (profileConfirmed) return undefined;
     const q = usernameQuery.trim();
     if (!q || q.length < 2) {
       setExactMatch(null);
@@ -176,7 +179,7 @@ export default function RplusOrderBox({
     }
     const t = setTimeout(() => runLookup(q), 550);
     return () => clearTimeout(t);
-  }, [usernameQuery, runLookup]);
+  }, [usernameQuery, profileConfirmed, runLookup]);
 
   const canSubmit =
     isOnline &&
@@ -184,7 +187,7 @@ export default function RplusOrderBox({
     calcRobux >= 1 &&
     !exceedsLimit &&
     !exceedsStock &&
-    Boolean(selectedProfile) &&
+    Boolean(selectedProfile && profileConfirmed) &&
     chkAge &&
     chkQuota &&
     chkUsername &&
@@ -509,124 +512,196 @@ export default function RplusOrderBox({
         <div className="flex items-center justify-between gap-2">
           <label className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
             <UserCheck className="h-4 w-4 text-cyan-400" />
-            ชื่อผู้ใช้ Roblox (Username)
+            {profileConfirmed && selectedProfile
+              ? 'บัญชี Roblox ที่ยืนยันแล้ว'
+              : 'ชื่อผู้ใช้ Roblox (Username)'}
           </label>
           <span className="text-[11px] text-slate-400">ไม่ต้องใส่รหัสผ่าน</span>
         </div>
 
-        <div className="relative flex gap-2">
-          <div className="relative flex-1">
-            <input
-              type="text"
-              value={usernameQuery}
-              onChange={(e) => setUsernameQuery(e.target.value)}
-              placeholder="เช่น koonnoood555"
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 pl-3.5 pr-9 py-2.5 text-sm font-bold text-white outline-none focus:border-cyan-400"
-            />
-            <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
-              {lookupBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
-              ) : selectedProfile ? (
-                <Check className="h-4 w-4 text-emerald-400" />
-              ) : (
-                <Search className="h-4 w-4 text-slate-500" />
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => runLookup(usernameQuery)}
-            disabled={lookupBusy || usernameQuery.trim().length < 2}
-            className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
-          >
-            ค้นหา
-          </button>
-        </div>
-
-        {lookupError && <div className="text-xs text-rose-400">{lookupError}</div>}
-
-        {/* Selected Profile Preview Card */}
-        {selectedProfile && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/45 bg-emerald-500/10 p-3">
-            <div className="flex items-center gap-3 min-w-0">
+        {profileConfirmed && selectedProfile ? (
+          /* Confirmed Profile Card (Search bar hidden) */
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/55 bg-emerald-500/12 p-3.5 shadow-inner shadow-emerald-500/10">
+            <div className="flex items-center gap-3.5 min-w-0">
               {selectedProfile.avatarUrl ? (
                 <img
                   src={selectedProfile.avatarUrl}
                   alt={selectedProfile.username}
-                  className="h-12 w-12 rounded-full border border-emerald-400/50 bg-slate-900 object-cover"
+                  className="h-14 w-14 rounded-full border-2 border-emerald-400/70 bg-slate-900 object-cover shadow"
                 />
               ) : (
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-800 text-xs font-bold text-slate-300">
+                <div className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-emerald-400/50 bg-slate-800 text-sm font-bold text-slate-300">
                   R
                 </div>
               )}
-              <div className="min-w-0">
-                <div className="font-display text-sm font-bold text-white truncate">
-                  {selectedProfile.displayName}
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-display text-base font-extrabold text-white truncate">
+                    {selectedProfile.displayName}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                    <Check className="h-3 w-3" />
+                    ยืนยันบัญชีแล้ว
+                  </span>
                 </div>
-                <div className="text-xs text-emerald-300 truncate">@{selectedProfile.username}</div>
+                <div className="text-xs font-medium text-emerald-300 truncate">
+                  @{selectedProfile.username}
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1 text-[11px] font-bold text-emerald-200">
-                <Check className="h-3.5 w-3.5" />
-                พบบัญชีนี้
-              </span>
-              {candidates.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowCandidates((v) => !v)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-300 hover:text-white"
-                >
-                  {showCandidates ? 'ซ่อนตัวเลือกอื่น' : 'ไม่ใช่บัญชีนี้?'}
-                </button>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setProfileConfirmed(false);
+                setShowCandidates(false);
+              }}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-cyan-400/60 hover:text-white transition"
+            >
+              เปลี่ยนบัญชี
+            </button>
           </div>
-        )}
-
-        {/* Up to 5 Alternative Candidates */}
-        {showCandidates && candidates.length > 0 && (
-          <div className="space-y-1.5 pt-1">
-            <div className="text-[11px] font-bold text-amber-300">
-              เลือกบัญชีที่ตรงกับตัวละครของคุณ (แสดงสูงสุด 5 บัญชีใกล้เคียง):
+        ) : (
+          <>
+            <div className="relative flex gap-2">
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={usernameQuery}
+                  onChange={(e) => {
+                    setUsernameQuery(e.target.value);
+                    setProfileConfirmed(false);
+                  }}
+                  placeholder="เช่น koonnoood555"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 pl-3.5 pr-9 py-2.5 text-sm font-bold text-white outline-none focus:border-cyan-400"
+                />
+                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
+                  {lookupBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+                  ) : selectedProfile ? (
+                    <Check className="h-4 w-4 text-amber-300" />
+                  ) : (
+                    <Search className="h-4 w-4 text-slate-500" />
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => runLookup(usernameQuery)}
+                disabled={lookupBusy || usernameQuery.trim().length < 2}
+                className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                ค้นหา
+              </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {candidates.slice(0, 5).map((c) => {
-                const isSel = selectedProfile?.id === c.id;
-                return (
+
+            {lookupError && <div className="text-xs text-rose-400">{lookupError}</div>}
+
+            {/* Pending Confirmation Profile Preview Card */}
+            {selectedProfile && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/45 bg-amber-500/10 p-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {selectedProfile.avatarUrl ? (
+                    <img
+                      src={selectedProfile.avatarUrl}
+                      alt={selectedProfile.username}
+                      className="h-12 w-12 rounded-full border border-amber-400/60 bg-slate-900 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-800 text-xs font-bold text-slate-300">
+                      R
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-display text-sm font-bold text-white truncate">
+                      {selectedProfile.displayName}
+                    </div>
+                    <div className="text-xs text-amber-200 truncate">@{selectedProfile.username}</div>
+                    <div className="text-[10px] text-amber-300/80">
+                      ตรวจสอบรูปและชื่อให้ตรง แล้วกดยืนยันบัญชีนี้
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
-                    key={c.id}
                     type="button"
                     onClick={() => {
-                      setSelectedProfile(c);
+                      setProfileConfirmed(true);
                       setShowCandidates(false);
                     }}
-                    className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
-                      isSel
-                        ? 'border-emerald-400 bg-emerald-500/15'
-                        : 'border-slate-800 bg-slate-900/80 hover:border-cyan-400/60'
-                    }`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow shadow-emerald-500/25 hover:bg-emerald-400 transition"
                   >
-                    {c.avatarUrl ? (
-                      <img
-                        src={c.avatarUrl}
-                        alt={c.username}
-                        className="h-9 w-9 rounded-full border border-slate-700 object-cover bg-slate-800"
-                      />
-                    ) : (
-                      <div className="h-9 w-9 rounded-full bg-slate-800" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">{c.displayName}</div>
-                      <div className="text-[11px] text-slate-400 truncate">@{c.username}</div>
-                    </div>
+                    <Check className="h-3.5 w-3.5" />
+                    ยืนยันบัญชีนี้
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (candidates.length > 0) {
+                        setShowCandidates((v) => !v);
+                      } else {
+                        setUsernameQuery('');
+                        setSelectedProfile(null);
+                        setExactMatch(null);
+                      }
+                    }}
+                    className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold text-slate-300 hover:text-white"
+                  >
+                    {candidates.length > 0
+                      ? showCandidates
+                        ? 'ซ่อนตัวเลือกอื่น'
+                        : 'ไม่ใช่บัญชีนี้?'
+                      : 'ค้นหาใหม่'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Up to 5 Alternative Candidates */}
+            {showCandidates && candidates.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-bold text-amber-300">
+                  เลือกบัญชีที่ตรงกับตัวละครของคุณ (แสดงสูงสุด 5 บัญชีใกล้เคียง):
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {candidates.slice(0, 5).map((c) => {
+                    const isSel = selectedProfile?.id === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedProfile(c);
+                          setProfileConfirmed(true);
+                          setShowCandidates(false);
+                        }}
+                        className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                          isSel
+                            ? 'border-emerald-400 bg-emerald-500/15'
+                            : 'border-slate-800 bg-slate-900/80 hover:border-cyan-400/60'
+                        }`}
+                      >
+                        {c.avatarUrl ? (
+                          <img
+                            src={c.avatarUrl}
+                            alt={c.username}
+                            className="h-9 w-9 rounded-full border border-slate-700 object-cover bg-slate-800"
+                          />
+                        ) : (
+                          <div className="h-9 w-9 rounded-full bg-slate-800" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{c.displayName}</div>
+                          <div className="text-[11px] text-slate-400 truncate">@{c.username}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* Optional Contact Info */}
