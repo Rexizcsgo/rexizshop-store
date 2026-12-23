@@ -51,6 +51,7 @@ export default function AuthModal({ open, initialMode = 'login', turnstileSiteKe
       turnstileWidgetId.current = window.turnstile.render(turnstileRef.current, {
         sitekey: turnstileSiteKey,
         theme: 'dark',
+        size: window.innerWidth < 360 ? 'compact' : 'flexible',
         callback: (token) => setTurnstileToken(token),
         'expired-callback': () => setTurnstileToken(''),
         'error-callback': () => setTurnstileToken(''),
@@ -219,11 +220,11 @@ export default function AuthModal({ open, initialMode = 'login', turnstileSiteKe
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-700/80 bg-[#0d1424] shadow-2xl"
+        className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#0d1424] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
@@ -405,8 +406,8 @@ export default function AuthModal({ open, initialMode = 'login', turnstileSiteKe
           )}
 
           {needsTurnstile && (
-            <div className="flex justify-center pt-1">
-              <div ref={turnstileRef} />
+            <div className="flex w-full justify-center pt-1">
+              <div ref={turnstileRef} className="min-h-[65px] w-full flex justify-center" />
             </div>
           )}
 
