@@ -118,7 +118,8 @@ export default function RplusOrderBox({
 
   const bahtNum = /^\d+$/.test(bahtInput) ? parseInt(bahtInput, 10) : 0;
   const effectiveRate = Number(statusData?.rplus_rate) || Number(rplusRate) || 4.5;
-  const calcRobux = bahtNum >= 1 ? Math.floor(bahtNum * effectiveRate) : 0;
+  const calcRobux = bahtNum >= 10 ? Math.floor(bahtNum * effectiveRate) : 0;
+  const belowMinBaht = bahtNum > 0 && bahtNum < 10;
 
   const isOnline = Boolean(statusData?.online);
   const availableTotal = Number(statusData?.available_total_robux || 0);
@@ -183,7 +184,7 @@ export default function RplusOrderBox({
 
   const canSubmit =
     isOnline &&
-    bahtNum >= 1 &&
+    bahtNum >= 10 &&
     calcRobux >= 1 &&
     !exceedsLimit &&
     !exceedsStock &&
@@ -204,9 +205,9 @@ export default function RplusOrderBox({
     }
     if (user.points < bahtNum) {
       setSubmitError(
-        `ยอด Points ไม่เพียงพอ (ต้องใช้ ${bahtNum.toLocaleString('th-TH')} Points แต่คุณมี ${Number(
+        `ยอดเงินคงเหลือไม่เพียงพอ (ต้องใช้ ${bahtNum.toLocaleString('th-TH')} บาท แต่คุณมี ${Number(
           user.points || 0
-        ).toLocaleString('th-TH')} Points)`
+        ).toLocaleString('th-TH')} บาท)`
       );
       return;
     }
@@ -362,7 +363,7 @@ export default function RplusOrderBox({
           <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-700 text-[10px] text-white">
             2
           </span>
-          ตัด Points
+          ตัดเงินในกระเป๋า
         </span>
         <span className="text-slate-600">—</span>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 border border-slate-800 px-2.5 py-1">
@@ -403,8 +404,8 @@ export default function RplusOrderBox({
               {activeJob.status === 'claimed' && 'กำลังเตรียมจัดส่ง'}
               {activeJob.status === 'sending' && 'กำลังโอน Robux...'}
               {activeJob.status === 'completed' && 'จัดส่งสำเร็จครบแล้ว'}
-              {activeJob.status === 'partial_refunded' && 'ส่งสำเร็จบางส่วน • คืน Points ส่วนที่เหลือแล้ว'}
-              {activeJob.status === 'failed_refunded' && 'ส่งไม่สำเร็จ • คืน Points แล้ว'}
+              {activeJob.status === 'partial_refunded' && 'ส่งสำเร็จบางส่วน • คืนเงินส่วนที่เหลือแล้ว'}
+              {activeJob.status === 'failed_refunded' && 'ส่งไม่สำเร็จ • คืนเงินเข้ากระเป๋าแล้ว'}
               {activeJob.status === 'needs_review' && 'รอแอดมินตรวจสอบ'}
             </span>
           </div>
@@ -418,7 +419,7 @@ export default function RplusOrderBox({
               </strong>
               {activeJob.points_refunded > 0 && (
                 <span className="ml-2 text-amber-300">
-                  • คืนเงินแล้ว {Number(activeJob.points_refunded).toLocaleString('th-TH')} Points
+                  • คืนเงินแล้ว {Number(activeJob.points_refunded).toLocaleString('th-TH')} บาท
                 </span>
               )}
             </div>
@@ -437,7 +438,7 @@ export default function RplusOrderBox({
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-7 gap-2">
           {cfg.rplus_packages.map((pkg) => {
             const p = Math.floor(Number(pkg) || 0);
-            if (p < 1) return null;
+            if (p < 10) return null;
             const rb = Math.floor(p * effectiveRate);
             const active = bahtNum === p;
             return (
@@ -468,7 +469,7 @@ export default function RplusOrderBox({
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
             <Calculator className="h-4 w-4 text-cyan-400" />
-            ระบุงบประมาณ (บาท — จำนวนเต็มขั้นต่ำ 1 บาท ห้ามใส่ทศนิยม)
+            ระบุงบประมาณ (บาท — จำนวนเต็มขั้นต่ำ 10 บาท ห้ามใส่ทศนิยม)
           </label>
           <input
             type="text"
@@ -479,8 +480,13 @@ export default function RplusOrderBox({
             className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm font-bold text-white outline-none focus:border-cyan-400"
           />
           <div className="text-[11px] text-slate-400">
-            ขั้นต่ำ 1 บาท • สูงสุดไม่เกิน {MAX_RPLUS_ROBUX.toLocaleString('th-TH')} R$ ต่อออเดอร์
+            ขั้นต่ำ 10 บาท • สูงสุดไม่เกิน {MAX_RPLUS_ROBUX.toLocaleString('th-TH')} R$ ต่อออเดอร์
           </div>
+          {belowMinBaht && (
+            <div className="text-xs font-bold text-rose-400">
+              กรุณากรอกขั้นต่ำ 10 บาทขึ้นไป
+            </div>
+          )}
           {exceedsLimit && (
             <div className="text-xs font-bold text-rose-400">
               เกินลิมิตสูงสุด 5,000 R$ ต่อออเดอร์ กรุณาลดงบประมาณลง
@@ -502,7 +508,7 @@ export default function RplusOrderBox({
             {calcRobux.toLocaleString('th-TH')} <span className="text-base text-cyan-300">R$</span>
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            หักจากกระเป๋าเว็บ: <strong className="text-white">{bahtNum.toLocaleString('th-TH')} Points</strong>
+            หักจากกระเป๋าเว็บ: <strong className="text-white">{bahtNum.toLocaleString('th-TH')} บาท</strong>
           </div>
         </div>
       </div>
@@ -733,7 +739,7 @@ export default function RplusOrderBox({
                 {maxSingleAccount.toLocaleString('th-TH')} R$) ระบบจะโอนจากบัญชีแรกให้เต็มยอดที่ส่งได้ แล้วใช้อีกบัญชีส่งส่วนที่เหลือให้ครบอัตโนมัติ
                 <strong className="text-white">
                   {' '}
-                  หากรอบแรกส่งเข้าแล้วแต่รอบถัดไปส่งไม่ได้เนื่องจากบัญชีของคุณติดลิมิตรับ Robux ทางร้านจะคืนเป็น Points
+                  หากรอบแรกส่งเข้าแล้วแต่รอบถัดไปส่งไม่ได้เนื่องจากบัญชีของคุณติดลิมิตรับ Robux ทางร้านจะคืนเป็นยอดเงินเข้ากระเป๋าเว็บ
                   ให้เฉพาะส่วนที่ยังไม่ได้รับเท่านั้น
                 </strong>
               </p>
@@ -746,7 +752,7 @@ export default function RplusOrderBox({
               onChange={(e) => setChkSplit(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded accent-amber-400"
             />
-            <span>รับทราบและยืนยันการแบ่งส่งหลายรอบ รวมถึงเงื่อนไขคืน Points เฉพาะยอดที่ยังไม่ได้รับ</span>
+            <span>รับทราบและยืนยันการแบ่งส่งหลายรอบ รวมถึงเงื่อนไขคืนเงินเข้ากระเป๋าเว็บเฉพาะยอดที่ยังไม่ได้รับ</span>
           </label>
         </div>
       )}
@@ -787,8 +793,8 @@ export default function RplusOrderBox({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs">
           <span className="flex items-center gap-1.5 text-slate-300">
             <Wallet className="h-4 w-4 text-cyan-400" />
-            ยอด Points คงเหลือของคุณ:{' '}
-            <strong className="text-white">{Number(user.points || 0).toLocaleString('th-TH')} Points</strong>
+            ยอดคงเหลือของคุณ:{' '}
+            <strong className="text-white">{Number(user.points || 0).toLocaleString('th-TH')} บาท</strong>
           </span>
           {user.points < bahtNum && (
             <button
@@ -796,7 +802,7 @@ export default function RplusOrderBox({
               onClick={() => onOpenWallet?.()}
               className="rounded-lg bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30"
             >
-              + เติม Points เพิ่ม
+              + เติมเงินเพิ่ม
             </button>
           )}
         </div>
@@ -849,7 +855,7 @@ export default function RplusOrderBox({
           onClick={() => onOpenAuth?.('login')}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 py-3.5 font-display text-sm font-bold text-white shadow-lg shadow-cyan-500/25 hover:brightness-110 transition"
         >
-          เข้าสู่ระบบเพื่อสั่งซื้อ Robux R+ ({bahtNum.toLocaleString('th-TH')} Points)
+          เข้าสู่ระบบเพื่อสั่งซื้อ Robux R+ ({bahtNum.toLocaleString('th-TH')} บาท)
         </button>
       ) : (
         <button
@@ -866,7 +872,7 @@ export default function RplusOrderBox({
           ) : (
             <>
               <Zap className="h-4 w-4" />
-              ซื้อ {calcRobux.toLocaleString('th-TH')} R$ ({bahtNum.toLocaleString('th-TH')} Points)
+              ซื้อ {calcRobux.toLocaleString('th-TH')} R$ ({bahtNum.toLocaleString('th-TH')} บาท)
             </>
           )}
         </button>

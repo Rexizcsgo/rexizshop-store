@@ -406,7 +406,7 @@ function refundJobRemaining(db, job, { failureCode, failureReasonTh, screenshotU
   if (alreadySent <= 0) {
     refundPoints = Math.max(0, Math.floor(Number(job.baht_amount) || 0));
     nextStatus = 'failed_refunded';
-    orderDeliveryNote = `ส่งไม่สำเร็จ (คืน ${refundPoints.toLocaleString('th-TH')} Points แล้ว) • สาเหตุ: ${failureReasonTh}`;
+    orderDeliveryNote = `ส่งไม่สำเร็จ (คืน ${refundPoints.toLocaleString('th-TH')} บาท แล้ว) • สาเหตุ: ${failureReasonTh}`;
   } else {
     refundPoints = Math.min(
       Math.floor(Number(job.baht_amount) || 0),
@@ -417,7 +417,7 @@ function refundJobRemaining(db, job, { failureCode, failureReasonTh, screenshotU
       'th-TH'
     )} R$ • คืนเงินส่วนที่เหลือ ${unsentRobux.toLocaleString('th-TH')} R$ (${refundPoints.toLocaleString(
       'th-TH'
-    )} Points) • สาเหตุ: ${failureReasonTh}`;
+    )} บาท) • สาเหตุ: ${failureReasonTh}`;
   }
 
   db.exec('BEGIN IMMEDIATE');
@@ -548,8 +548,8 @@ export function registerRplusRoutes(
 
       const rawBaht = req.body?.baht_amount;
       const bahtAmount = Number(rawBaht);
-      if (!Number.isInteger(bahtAmount) || bahtAmount < 1) {
-        return res.status(400).json({ error: 'กรุณากรอกงบประมาณเป็นจำนวนเต็มตั้งแต่ 1 บาทขึ้นไป (ห้ามใส่ทศนิยม)' });
+      if (!Number.isInteger(bahtAmount) || bahtAmount < 10) {
+        return res.status(400).json({ error: 'กรุณากรอกงบประมาณเป็นจำนวนเต็มขั้นต่ำ 10 บาทขึ้นไป (ห้ามใส่ทศนิยม)' });
       }
 
       const rate = avail.rplus_rate;
@@ -635,7 +635,7 @@ export function registerRplusRoutes(
         if (user.points < bahtAmount) {
           db.exec('ROLLBACK');
           return res.status(400).json({
-            error: `ยอด Points ไม่เพียงพอ (ต้องใช้ ${bahtAmount.toLocaleString('th-TH')} Points แต่คุณมี ${user.points.toLocaleString('th-TH')} Points)`,
+            error: `ยอดเงินคงเหลือไม่เพียงพอ (ต้องใช้ ${bahtAmount.toLocaleString('th-TH')} บาท แต่คุณมี ${user.points.toLocaleString('th-TH')} บาท)`,
             insufficient_points: true,
             required_points: bahtAmount,
             current_points: user.points,
