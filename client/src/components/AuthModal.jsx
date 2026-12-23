@@ -51,7 +51,7 @@ export default function AuthModal({ open, initialMode = 'login', turnstileSiteKe
       turnstileWidgetId.current = window.turnstile.render(turnstileRef.current, {
         sitekey: turnstileSiteKey,
         theme: 'dark',
-        size: window.innerWidth < 360 ? 'compact' : 'flexible',
+        size: 'normal',
         callback: (token) => setTurnstileToken(token),
         'expired-callback': () => setTurnstileToken(''),
         'error-callback': () => setTurnstileToken(''),
@@ -406,8 +406,8 @@ export default function AuthModal({ open, initialMode = 'login', turnstileSiteKe
           )}
 
           {needsTurnstile && (
-            <div className="flex w-full justify-center pt-1">
-              <div ref={turnstileRef} className="min-h-[65px] w-full flex justify-center" />
+            <div className="w-full pt-1 overflow-x-auto">
+              <div ref={turnstileRef} className="mx-auto block w-[300px] min-h-[65px]" />
             </div>
           )}
 
