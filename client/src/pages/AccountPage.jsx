@@ -25,7 +25,6 @@ import { api, getUserToken, setUserToken } from '../api.js';
 import Navbar from '../components/Navbar.jsx';
 import AuthModal from '../components/AuthModal.jsx';
 
-const PRESET_AMOUNTS = [50, 100, 200, 500, 1000, 2000];
 
 export default function AccountPage({ section = 'overview' }) {
   const navigate = useNavigate();
@@ -39,8 +38,6 @@ export default function AccountPage({ section = 'overview' }) {
   const [authOpen, setAuthOpen] = useState(false);
 
   // Top-up UI state
-  const [amount, setAmount] = useState(100);
-  const [customAmount, setCustomAmount] = useState('');
   const [method, setMethod] = useState('slip'); // slip | truemoney
   const [voucherUrl, setVoucherUrl] = useState('');
   const [slipFile, setSlipFile] = useState(null);
@@ -199,7 +196,6 @@ export default function AccountPage({ section = 'overview' }) {
     { id: 'settings', to: '/account/settings', label: 'ตั้งค่า', icon: Settings },
   ];
 
-  const displayAmount = customAmount ? Math.max(0, parseInt(customAmount, 10) || 0) : amount;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -364,55 +360,14 @@ export default function AccountPage({ section = 'overview' }) {
                     </h1>
                   </div>
 
-                  {/* Step 1: Amount */}
+                  {/* Payment Method */}
                   <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-5 space-y-4">
-                    <div className="text-xs font-semibold text-slate-400">1. จำนวนบาทที่ต้องการเติม</div>
-                    <div className="font-display text-3xl sm:text-4xl font-extrabold text-white">
-                      {displayAmount.toLocaleString('th-TH')}{' '}
-                      <span className="text-lg font-bold text-cyan-300">บาท</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-slate-300">เลือกช่องทางชำระเงิน</div>
+                      <div className="text-[11px] text-cyan-300/90">
+                        ระบบเติมเงินเข้ากระเป๋าอัตโนมัติตามยอดโอนจริง
+                      </div>
                     </div>
-
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                      {PRESET_AMOUNTS.map((val) => {
-                        const active = !customAmount && amount === val;
-                        return (
-                          <button
-                            key={val}
-                            type="button"
-                            onClick={() => {
-                              setAmount(val);
-                              setCustomAmount('');
-                            }}
-                            className={`rounded-xl border py-2.5 font-display text-xs sm:text-sm font-bold transition ${
-                              active
-                                ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300 shadow-sm shadow-cyan-500/20'
-                                : 'border-slate-800 bg-[#080c14] text-slate-300 hover:border-slate-700 hover:text-white'
-                            }`}
-                          >
-                            ฿{val.toLocaleString('th-TH')}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-cyan-400">
-                        ฿
-                      </span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={customAmount}
-                        onChange={(e) => setCustomAmount(e.target.value)}
-                        placeholder="หรือระบุจำนวนบาทเอง"
-                        className="w-full rounded-xl border border-slate-800 bg-[#080c14] py-2.5 pl-9 pr-4 text-sm text-white placeholder-slate-500 outline-none focus:border-cyan-400"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Step 2: Payment Method */}
-                  <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-5 space-y-4">
-                    <div className="text-xs font-semibold text-slate-400">2. ช่องทางชำระเงิน</div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <button
