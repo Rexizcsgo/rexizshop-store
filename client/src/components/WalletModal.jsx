@@ -162,14 +162,36 @@ export default function WalletModal({
                     key={ord.id}
                     className="rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-3 text-xs space-y-1"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-display font-bold text-white">
                         {ord.item_code ? `[${ord.item_code}] ` : ''}
                         {ord.item_title}
                       </span>
-                      <span className="font-display font-bold text-amber-300">
-                        -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {ord.status === 'failed_refunded' ? (
+                          <>
+                            <span className="text-[11px] text-slate-500 line-through">
+                              -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
+                            </span>
+                            <span className="rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                              คืนเงินแล้ว
+                            </span>
+                          </>
+                        ) : ord.status === 'partial_refunded' ? (
+                          <>
+                            <span className="font-display font-bold text-amber-300">
+                              -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
+                            </span>
+                            <span className="rounded-full border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                              คืนเงินบางส่วน
+                            </span>
+                          </>
+                        ) : (
+                          <span className="font-display font-bold text-amber-300">
+                            -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
+                          </span>
+                        )}
+                      </div>
                     </div>
                     {ord.delivery_note && (() => {
                       const parts = String(ord.delivery_note).split(':');

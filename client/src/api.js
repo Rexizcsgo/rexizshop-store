@@ -148,6 +148,8 @@ export const api = {
     request('/api/admin/listings/sync-status', { method: 'POST', auth: true, json: { raw_json } }),
   getAdminUsers: () => request('/api/admin/users', { auth: true }),
   getAdminUserDetails: (userId) => request(`/api/admin/users/${userId}/details`, { auth: true }),
+  deleteAdminOrder: (orderId) =>
+    request(`/api/admin/orders/${orderId}`, { method: 'DELETE', auth: true }),
   updateAdminUser: (userId, payload) =>
     request(`/api/admin/users/${userId}`, { method: 'PATCH', auth: true, json: payload }),
   updateUserRole: (userId, role) =>

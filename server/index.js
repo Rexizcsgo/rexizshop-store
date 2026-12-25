@@ -472,10 +472,13 @@ app.get('/api/public/recent-sales', (_req, res) => {
 
     const items = [];
     for (const o of recentOrders) {
+      const isRobloxOrder =
+        String(o.item_code || '').toUpperCase() === 'RPLUS' ||
+        /robux|roblox/i.test(String(o.item_title || ''));
       items.push({
         id: `ord-${o.id}`,
-        game: 'tft',
-        game_label: 'TFT',
+        game: isRobloxOrder ? 'roblox' : 'tft',
+        game_label: isRobloxOrder ? 'Roblox' : 'TFT',
         title: String(o.item_title || '').replace(/\s*\[FLASH SALE\]\s*/g, '').trim(),
         is_flash: String(o.item_title || '').includes('[FLASH SALE]'),
         buyer: maskBuyerName(o.username),
@@ -2355,6 +2358,17 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
     `)
     .all();
   res.json({ users });
+});
+
+app.delete('/api/admin/orders/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const orderId = parseInt(req.params.id, 10);
+  if (!Number.isFinite(orderId) || orderId <= 0) {
+    return res.status(400).json({ error: 'รหัสออเดอร์ไม่ถูกต้อง' });
+  }
+  const existing = db.prepare('SELECT id FROM orders WHERE id = ?').get(orderId);
+  if (!existing) return res.status(404).json({ error: 'ไม่พบออเดอร์นี้' });
+  db.prepare('DELETE FROM orders WHERE id = ?').run(orderId);
+  res.json({ ok: true, deleted_id: orderId });
 });
 
 app.get('/api/admin/users/:id/details', requireAdmin, (req, res) => {

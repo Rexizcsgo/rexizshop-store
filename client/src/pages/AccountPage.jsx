@@ -631,14 +631,51 @@ export default function AccountPage({ section = 'overview' }) {
                           key={ord.id}
                           className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4 space-y-2"
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-display text-sm font-bold text-white">
                               {ord.item_code ? `[${ord.item_code}] ` : ''}
                               {ord.item_title}
                             </span>
-                            <span className="font-display text-sm font-bold text-amber-300">
-                              -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
-                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {ord.status === 'failed_refunded' ? (
+                                <>
+                                  <span className="font-display text-xs font-semibold text-slate-500 line-through">
+                                    -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
+                                  </span>
+                                  <span className="rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                                    คืนเงินแล้ว
+                                  </span>
+                                </>
+                              ) : ord.status === 'partial_refunded' ? (
+                                <>
+                                  <span className="font-display text-sm font-bold text-amber-300">
+                                    -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
+                                  </span>
+                                  <span className="rounded-full border border-amber-400/45 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                                    คืนเงินบางส่วน
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="font-display text-sm font-bold text-amber-300">
+                                    -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
+                                  </span>
+                                  {ord.status === 'completed' ? (
+                                    <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                      สำเร็จ
+                                    </span>
+                                  ) : ord.status === 'needs_review' ? (
+                                    <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                                      รอตรวจสอบ
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                                      กำลังดำเนินการ
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           </div>
                           {ord.delivery_note && ord.item_code === 'RPLUS' ? (
                             <div

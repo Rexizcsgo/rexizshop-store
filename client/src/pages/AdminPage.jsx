@@ -5558,9 +5558,44 @@ export default function AdminPage() {
                                   #{ord.id} {ord.item_code ? `[${ord.item_code}] ` : ''}
                                   {ord.item_title}
                                 </span>
-                                <span className="font-display text-xs font-bold text-amber-300">
-                                  -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
-                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {ord.status === 'failed_refunded' ? (
+                                    <span className="rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                      คืนเงินแล้ว
+                                    </span>
+                                  ) : ord.status === 'partial_refunded' ? (
+                                    <span className="rounded-full border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                      คืนเงินบางส่วน
+                                    </span>
+                                  ) : null}
+                                  <span className="font-display text-xs font-bold text-amber-300">
+                                    -{Number(ord.price_points || 0).toLocaleString('th-TH')} บาท
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!window.confirm(`ต้องการลบประวัติออเดอร์ #${ord.id} ออกจากระบบ (รวมถึงรายการสั่งซื้อล่าสุดหน้าเว็บ) ใช่หรือไม่?`)) return;
+                                      try {
+                                        await api.deleteAdminOrder(ord.id);
+                                        setSelectedUserModal((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                orders: (prev.orders || []).filter((x) => x.id !== ord.id),
+                                              }
+                                            : prev
+                                        );
+                                        showToast(`ลบออเดอร์ #${ord.id} เรียบร้อย`);
+                                      } catch (err) {
+                                        showToast(err.message || 'ลบออเดอร์ไม่สำเร็จ', 'error');
+                                      }
+                                    }}
+                                    className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/25"
+                                    title="ลบออเดอร์ทดสอบนี้ออกจากประวัติและหน้าเว็บ"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
                               </div>
                               {ord.delivery_note && (
                                 <div className="rounded-lg bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-cyan-200 border border-slate-800 break-all select-all">
