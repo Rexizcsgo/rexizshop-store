@@ -118,8 +118,8 @@ export default function RplusOrderBox({
 
   const bahtNum = /^\d+$/.test(bahtInput) ? parseInt(bahtInput, 10) : 0;
   const effectiveRate = Number(statusData?.rplus_rate) || Number(rplusRate) || 4.5;
-  const calcRobux = bahtNum >= 10 ? Math.floor(bahtNum * effectiveRate) : 0;
-  const belowMinBaht = bahtNum > 0 && bahtNum < 10;
+  const calcRobux = bahtNum >= 1 ? Math.floor(bahtNum * effectiveRate) : 0;
+  const belowMinBaht = bahtInput.trim() !== '' && bahtNum < 1;
 
   const isOnline = Boolean(statusData?.online);
   const availableTotal = Number(statusData?.available_total_robux || 0);
@@ -184,7 +184,7 @@ export default function RplusOrderBox({
 
   const canSubmit =
     isOnline &&
-    bahtNum >= 10 &&
+    bahtNum >= 1 &&
     calcRobux >= 1 &&
     !exceedsLimit &&
     !exceedsStock &&
@@ -469,7 +469,7 @@ export default function RplusOrderBox({
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
             <Calculator className="h-4 w-4 text-cyan-400" />
-            ระบุงบประมาณ (บาท — จำนวนเต็มขั้นต่ำ 10 บาท ห้ามใส่ทศนิยม)
+            ระบุงบประมาณ (บาท — จำนวนเต็มขั้นต่ำ 1 บาท ห้ามใส่ทศนิยม)
           </label>
           <input
             type="text"
@@ -480,11 +480,11 @@ export default function RplusOrderBox({
             className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm font-bold text-white outline-none focus:border-cyan-400"
           />
           <div className="text-[11px] text-slate-400">
-            ขั้นต่ำ 10 บาท • สูงสุดไม่เกิน {MAX_RPLUS_ROBUX.toLocaleString('th-TH')} R$ ต่อออเดอร์
+            ขั้นต่ำ 1 บาท • สูงสุดไม่เกิน {MAX_RPLUS_ROBUX.toLocaleString('th-TH')} R$ ต่อออเดอร์
           </div>
           {belowMinBaht && (
             <div className="text-xs font-bold text-rose-400">
-              กรุณากรอกขั้นต่ำ 10 บาทขึ้นไป
+              กรุณากรอกขั้นต่ำ 1 บาทขึ้นไป
             </div>
           )}
           {exceedsLimit && (

@@ -548,8 +548,8 @@ export function registerRplusRoutes(
 
       const rawBaht = req.body?.baht_amount;
       const bahtAmount = Number(rawBaht);
-      if (!Number.isInteger(bahtAmount) || bahtAmount < 10) {
-        return res.status(400).json({ error: 'กรุณากรอกงบประมาณเป็นจำนวนเต็มขั้นต่ำ 10 บาทขึ้นไป (ห้ามใส่ทศนิยม)' });
+      if (!Number.isInteger(bahtAmount) || bahtAmount < 1) {
+        return res.status(400).json({ error: 'กรุณากรอกงบประมาณเป็นจำนวนเต็มขั้นต่ำ 1 บาทขึ้นไป (ห้ามใส่ทศนิยม)' });
       }
 
       const rate = avail.rplus_rate;
