@@ -95,14 +95,23 @@ function getWorkerSecret(getSetting) {
   return (process.env.RPLUS_WORKER_SECRET || getSetting('rplus_worker_secret', '') || '').trim();
 }
 
+function normalizeMystrixBaseUrl(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return 'https://social24.mystrix2.me';
+  try {
+    const u = new URL(s);
+    return u.origin;
+  } catch {
+    return s.replace(/\/+$/, '');
+  }
+}
+
 function getRplusProviderConfig(getSetting) {
   const providerRaw = String(getSetting('rplus_provider', 'ddc_worker') || 'ddc_worker').trim();
   const provider = providerRaw === 'mystrix2' ? 'mystrix2' : 'ddc_worker';
-  const baseUrl = String(
+  const baseUrl = normalizeMystrixBaseUrl(
     getSetting('rplus_mystrix_base_url', 'https://social24.mystrix2.me') || 'https://social24.mystrix2.me'
-  )
-    .trim()
-    .replace(/\/+$/, '');
+  );
   const apiKey = String(
     getSetting('rplus_mystrix_api_key', '') || process.env.RPLUS_MYSTRIX_API_KEY || ''
   ).trim();
@@ -229,15 +238,22 @@ async function computeMystrixAvailability(db, getSetting, { forceRefresh = false
     quotasData = mystrixCache.data.quotas;
   } else {
     try {
+      const meRes = await mystrixRequest(pCfg, '/api/v1/client/roblox/me', { timeoutMs: 12000 });
+      meData = meRes?.data || meRes || {};
       const qPath = forceRefresh
         ? '/api/v1/client/roblox/quotas?refresh=1'
         : '/api/v1/client/roblox/quotas?auto_refresh=1';
-      const [meRes, quotasRes] = await Promise.all([
-        mystrixRequest(pCfg, '/api/v1/client/roblox/me', { timeoutMs: 12000 }),
-        mystrixRequest(pCfg, qPath, { timeoutMs: 15000 }),
-      ]);
-      meData = meRes?.data || meRes || {};
-      quotasData = quotasRes?.data || quotasRes || {};
+      try {
+        const quotasRes = await mystrixRequest(pCfg, qPath, { timeoutMs: 20000 });
+        quotasData = quotasRes?.data || quotasRes || {};
+      } catch {
+        try {
+          const accRes = await mystrixRequest(pCfg, '/api/v1/client/roblox/accounts', { timeoutMs: 15000 });
+          quotasData = accRes?.data || accRes || {};
+        } catch {
+          quotasData = {};
+        }
+      }
       mystrixCache.fetchedAt = Date.now();
       mystrixCache.keyHash = keyHash;
       mystrixCache.data = { me: meData, quotas: quotasData };
@@ -1463,15 +1479,14 @@ export function registerRplusRoutes(
 
   app.post('/api/admin/rplus/provider-config', requireAdmin, (req, res) => {
     const provider = req.body?.provider === 'mystrix2' ? 'mystrix2' : 'ddc_worker';
-    const baseUrl = String(req.body?.base_url || 'https://social24.mystrix2.me')
-      .trim()
-      .replace(/\/+$/, '');
+    const rawBase = String(req.body?.base_url || 'https://social24.mystrix2.me').trim();
     const mode = String(req.body?.mode || 'LIVE').trim().toUpperCase() === 'SIMULATION' ? 'SIMULATION' : 'LIVE';
     const apiKey = String(req.body?.api_key || '').trim();
 
-    if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+    if (rawBase && !/^https?:\/\//i.test(rawBase)) {
       return res.status(400).json({ error: 'Base URL ต้องขึ้นต้นด้วย https:// หรือ http://' });
     }
+    const baseUrl = normalizeMystrixBaseUrl(rawBase);
     setSetting('rplus_provider', provider);
     if (baseUrl) setSetting('rplus_mystrix_base_url', baseUrl);
     setSetting('rplus_mystrix_mode', mode);
@@ -1499,13 +1514,14 @@ export function registerRplusRoutes(
     try {
       const avail = await computeMystrixAvailability(db, getSetting, { forceRefresh: true });
       if (!avail.mystrix_meta) {
-        return res.status(502).json({
-          error: avail.error_message || `เชื่อมต่อ Mystrix2 ไม่สำเร็จ (${avail.reason})`,
+        const msg = mapMystrixErrorTh(avail.reason, avail.error_message);
+        return res.status(400).json({
+          error: `${msg} (${avail.reason || 'ERROR'})`,
         });
       }
       res.json({ ok: true, availability: avail });
     } catch (err) {
-      res.status(502).json({ error: err.message || 'เชื่อมต่อ Mystrix2 ไม่สำเร็จ' });
+      res.status(400).json({ error: err.message || 'เชื่อมต่อ Mystrix2 ไม่สำเร็จ' });
     }
   });
 
