@@ -29,23 +29,75 @@ export default function AdminRplusPanel({ onToast }) {
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState('');
   const [secretInput, setSecretInput] = useState('');
+  const [provider, setProvider] = useState('ddc_worker');
+  const [mystrixBaseUrl, setMystrixBaseUrl] = useState('https://social24.mystrix2.me');
+  const [mystrixApiKey, setMystrixApiKey] = useState('');
+  const [mystrixMode, setMystrixMode] = useState('LIVE');
+  const [configHydrated, setConfigHydrated] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceRefresh = false) => {
     try {
-      const res = await api.getAdminRplusOverview();
+      const res = await api.getAdminRplusOverview(forceRefresh);
       setData(res);
+      if (!configHydrated && res) {
+        setProvider(res.provider === 'mystrix2' ? 'mystrix2' : 'ddc_worker');
+        if (res.mystrix_config?.base_url) setMystrixBaseUrl(res.mystrix_config.base_url);
+        if (res.mystrix_config?.mode) setMystrixMode(res.mystrix_config.mode);
+        setConfigHydrated(true);
+      }
     } catch (err) {
       onToast?.(err.message || 'โหลดข้อมูล R+ ไม่สำเร็จ', 'error');
     } finally {
       setLoading(false);
     }
-  }, [onToast]);
+  }, [onToast, configHydrated]);
 
   useEffect(() => {
-    load();
-    const t = setInterval(load, 10000);
+    load(false);
+    const t = setInterval(() => load(false), 15000);
     return () => clearInterval(t);
   }, [load]);
+
+  const handleSaveProviderConfig = async () => {
+    setBusyAction('provider');
+    try {
+      await api.saveAdminRplusProviderConfig({
+        provider,
+        base_url: mystrixBaseUrl.trim() || 'https://social24.mystrix2.me',
+        mode: mystrixMode,
+        api_key: mystrixApiKey.trim(),
+      });
+      setMystrixApiKey('');
+      onToast?.(
+        provider === 'mystrix2'
+          ? `บันทึกตั้งค่า Social24 Mystrix2 API (${mystrixMode}) เรียบร้อย`
+          : 'สลับกลับไปใช้ระบบ DDC Worker เรียบร้อย'
+      );
+      await load(true);
+    } catch (err) {
+      onToast?.(err.message || 'บันทึกการตั้งค่าไม่สำเร็จ', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleTestMystrix = async () => {
+    setBusyAction('mystrix_test');
+    try {
+      const res = await api.testAdminRplusMystrix();
+      const meta = res?.availability?.mystrix_meta;
+      onToast?.(
+        `เชื่อมต่อ Mystrix2 สำเร็จ! แพ็กเกจ ${meta?.package_code || '-'} • พร้อมส่ง ${Number(
+          res?.availability?.available_total_robux || 0
+        ).toLocaleString('th-TH')} R$ (สูงสุด ${meta?.max_robux_per_tx || 500} R$/บิล)`
+      );
+      await load(false);
+    } catch (err) {
+      onToast?.(err.message || 'ทดสอบเชื่อมต่อ Mystrix2 ไม่สำเร็จ', 'error');
+    } finally {
+      setBusyAction('');
+    }
+  };
 
   const handleTogglePause = async () => {
     const nextPaused = !data?.availability?.paused;
@@ -128,11 +180,11 @@ export default function AdminRplusPanel({ onToast }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={load}
+            onClick={() => load(true)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            รีเฟรช
+            รีเฟรชสต็อกสด
           </button>
           <button
             type="button"
@@ -191,6 +243,147 @@ export default function AdminRplusPanel({ onToast }) {
           <div className="mt-1 text-[10px] text-slate-500">
             ใช้ยืนยันตัวตนระหว่าง DDC & Railway
           </div>
+        </div>
+      </div>
+
+      {/* Provider & Social24 Mystrix2 API Config */}
+      <div className="rounded-2xl border border-cyan-500/35 bg-[#0e1526] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm font-extrabold text-white flex items-center gap-2">
+              <Zap className="h-4 w-4 text-cyan-400" />
+              เลือกช่องทางจัดส่ง Robux R+ อัตโนมัติ (Provider)
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              สลับระหว่าง Social24 Mystrix2 API (แนะนำ — โอนผ่าน API 100% ไม่ต้องเปิดเครื่อง DDC) หรือ DDC Worker เดิม
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-1">
+            <button
+              type="button"
+              onClick={() => setProvider('mystrix2')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                provider === 'mystrix2'
+                  ? 'bg-cyan-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Social24 Mystrix2 API
+            </button>
+            <button
+              type="button"
+              onClick={() => setProvider('ddc_worker')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                provider === 'ddc_worker'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              DDC Worker (เดิม)
+            </button>
+          </div>
+        </div>
+
+        {provider === 'mystrix2' && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                X-API-Key (rbx_live_...)
+              </label>
+              <input
+                type="password"
+                value={mystrixApiKey}
+                onChange={(e) => setMystrixApiKey(e.target.value)}
+                placeholder={
+                  data?.mystrix_config?.has_api_key
+                    ? `บันทึกแล้ว: ${data.mystrix_config.masked_api_key} (เว้นว่างถ้าไม่เปลี่ยน)`
+                    : 'วาง rbx_live_... ที่นี่'
+                }
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                โหมดการโอน (Mode)
+              </label>
+              <select
+                value={mystrixMode}
+                onChange={(e) => setMystrixMode(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white outline-none focus:border-cyan-400"
+              >
+                <option value="LIVE">LIVE — โอน Robux จริง</option>
+                <option value="SIMULATION">SIMULATION — โหมดทดสอบ (ไม่ตัด Robux จริง)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                Base URL
+              </label>
+              <input
+                type="text"
+                value={mystrixBaseUrl}
+                onChange={(e) => setMystrixBaseUrl(e.target.value)}
+                placeholder="https://social24.mystrix2.me"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+              />
+            </div>
+          </div>
+        )}
+
+        {avail.mystrix_meta && data?.provider === 'mystrix2' && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>
+              แพ็กเกจ: <strong>{avail.mystrix_meta.package_code || '-'}</strong>
+              {avail.mystrix_meta.days_remaining != null && ` (เหลือ ${avail.mystrix_meta.days_remaining} วัน)`}
+            </span>
+            <span>•</span>
+            <span>
+              เพดานต่อบิล: <strong>{Number(avail.mystrix_meta.max_robux_per_tx || 500).toLocaleString('th-TH')} R$</strong>
+            </span>
+            {avail.mystrix_meta.monthly_robux_amount && (
+              <>
+                <span>•</span>
+                <span>
+                  โควต้ารายเดือน:{' '}
+                  <strong>
+                    {avail.mystrix_meta.monthly_robux_amount.unlimited
+                      ? 'ไม่จำกัด'
+                      : `เหลือ ${Number(avail.mystrix_meta.monthly_robux_amount.remaining || 0).toLocaleString('th-TH')} R$`}
+                  </strong>
+                </span>
+              </>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busyAction === 'provider'}
+            onClick={handleSaveProviderConfig}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:brightness-110 disabled:opacity-50"
+          >
+            {busyAction === 'provider' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            บันทึกการตั้งค่า Provider
+          </button>
+          {provider === 'mystrix2' && (
+            <button
+              type="button"
+              disabled={busyAction === 'mystrix_test'}
+              onClick={handleTestMystrix}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+            >
+              {busyAction === 'mystrix_test' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              ทดสอบเชื่อมต่อ & ดึงสต็อกสด
+            </button>
+          )}
         </div>
       </div>
 

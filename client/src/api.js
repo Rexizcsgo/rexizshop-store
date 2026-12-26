@@ -172,11 +172,16 @@ export const api = {
   getMyRplusOrders: () => request('/api/rplus/my-orders', { userAuth: true }),
 
   // Admin Roblox R+ Automation
-  getAdminRplusOverview: () => request('/api/admin/rplus/overview', { auth: true }),
+  getAdminRplusOverview: (refresh = false) =>
+    request(`/api/admin/rplus/overview${refresh ? '?refresh=1' : ''}`, { auth: true }),
   setAdminRplusPause: (paused) =>
     request('/api/admin/rplus/pause', { method: 'POST', auth: true, json: { paused } }),
   setAdminRplusWorkerSecret: (secret) =>
     request('/api/admin/rplus/worker-secret', { method: 'POST', auth: true, json: { secret } }),
+  saveAdminRplusProviderConfig: (payload) =>
+    request('/api/admin/rplus/provider-config', { method: 'POST', auth: true, json: payload }),
+  testAdminRplusMystrix: () =>
+    request('/api/admin/rplus/mystrix-test', { method: 'POST', auth: true }),
   resolveAdminRplusJob: (id, action, reason_th = '') =>
     request(`/api/admin/rplus/jobs/${encodeURIComponent(id)}/resolve`, {
       method: 'POST',

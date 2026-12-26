@@ -95,6 +95,250 @@ function getWorkerSecret(getSetting) {
   return (process.env.RPLUS_WORKER_SECRET || getSetting('rplus_worker_secret', '') || '').trim();
 }
 
+function getRplusProviderConfig(getSetting) {
+  const providerRaw = String(getSetting('rplus_provider', 'ddc_worker') || 'ddc_worker').trim();
+  const provider = providerRaw === 'mystrix2' ? 'mystrix2' : 'ddc_worker';
+  const baseUrl = String(
+    getSetting('rplus_mystrix_base_url', 'https://social24.mystrix2.me') || 'https://social24.mystrix2.me'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const apiKey = String(
+    getSetting('rplus_mystrix_api_key', '') || process.env.RPLUS_MYSTRIX_API_KEY || ''
+  ).trim();
+  const modeRaw = String(getSetting('rplus_mystrix_mode', 'LIVE') || 'LIVE').trim().toUpperCase();
+  const mode = modeRaw === 'SIMULATION' ? 'SIMULATION' : 'LIVE';
+  return { provider, baseUrl, apiKey, mode };
+}
+
+function maskApiKey(key = '') {
+  const s = String(key || '').trim();
+  if (!s) return '';
+  if (s.length <= 12) return `${s.slice(0, 4)}••••`;
+  return `${s.slice(0, 10)}••••••${s.slice(-4)}`;
+}
+
+const mystrixCache = {
+  fetchedAt: 0,
+  keyHash: '',
+  data: null,
+};
+
+function clearMystrixCache() {
+  mystrixCache.fetchedAt = 0;
+  mystrixCache.keyHash = '';
+  mystrixCache.data = null;
+}
+
+async function mystrixRequest(cfg, path, { method = 'GET', body = null, timeoutMs = 20000 } = {}) {
+  if (!cfg.apiKey) {
+    const err = new Error('ยังไม่ได้ตั้งค่า X-API-Key สำหรับ Social24 Mystrix2');
+    err.code = 'MISSING_API_KEY';
+    throw err;
+  }
+  const url = `${cfg.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers = {
+      Accept: 'application/json',
+      'X-API-Key': cfg.apiKey,
+    };
+    const opts = { method, headers, signal: controller.signal };
+    if (body !== null) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(url, opts);
+    const text = await res.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    if (!res.ok || (json && json.success === false)) {
+      const code = json?.error?.code || json?.code || `HTTP_${res.status}`;
+      const msg = json?.error?.message || json?.message || json?.error || `Mystrix2 API HTTP ${res.status}`;
+      const err = new Error(String(msg));
+      err.status = res.status;
+      err.code = String(code);
+      err.data = json;
+      throw err;
+    }
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function mapMystrixErrorTh(code, fallbackMsg = '') {
+  const c = String(code || '').toUpperCase();
+  const map = {
+    MISSING_API_KEY: 'ระบบยังไม่ได้ตั้งค่า API Key กรุณาติดต่อแอดมิน',
+    INVALID_API_KEY: 'API Key ไม่ถูกต้องหรือถูกเพิกถอน กรุณาติดต่อแอดมิน',
+    IP_NOT_ALLOWED: 'IP เซิร์ฟเวอร์ไม่ได้รับอนุญาตใน IP Allowlist ของ API Key',
+    PACKAGE_REQUIRED: 'แพ็กเกจระบบโอน R+ หมดอายุหรือยังไม่ได้เปิดใช้งาน',
+    PACKAGE_EXPIRED: 'แพ็กเกจระบบโอน R+ หมดอายุแล้ว กรุณาแจ้งแอดมิน',
+    API_NOT_INCLUDED: 'แพ็กเกจปัจจุบันไม่รองรับ API กรุณาอัปเกรดเป็น RBX_STARTER ขึ้นไป',
+    PER_TX_LIMIT_EXCEEDED: 'ยอด Robux ต่อบิลเกินเพดานสูงสุดของแพ็กเกจ',
+    MONTHLY_LIMIT_EXCEEDED: 'โควต้าส่ง Robux รายเดือนของร้านเต็มแล้ว',
+    API_RATE_LIMIT_EXCEEDED: 'มีคำสั่งซื้อเข้ามาพร้อมกันจำนวนมาก กรุณาลองใหม่อีก 1 นาที',
+    INSUFFICIENT_ROBUX: 'สต็อก Robux คงเหลือไม่เพียงพอในขณะนี้',
+    ROBLOX_CHALLENGE_REQUIRED: 'บัญชีผู้โอนติดตรวจสอบความปลอดภัยชั่วคราว กรุณาลองใหม่',
+    ROBLOX_TRANSFER_RECEIVERNOTALLOWED: 'บัญชีผู้รับไม่สามารถรับโอน Robux R+ ได้ (อายุต่ำกว่า 16+ หรือติดลิมิตรับรายวัน/รายเดือน)',
+  };
+  return map[c] || fallbackMsg || 'ไม่สามารถโอน Robux R+ ได้ในขณะนี้';
+}
+
+async function computeMystrixAvailability(db, getSetting, { forceRefresh = false } = {}) {
+  const paused = getSetting('rplus_paused', '0') === '1';
+  const rCfg = getRobloxConfig(getSetting);
+  const pCfg = getRplusProviderConfig(getSetting);
+  const queueCount = Number(
+    db.prepare("SELECT COUNT(*) AS c FROM rplus_jobs WHERE status IN ('queued','claimed','sending')").get()?.c || 0
+  );
+
+  if (!pCfg.apiKey) {
+    return {
+      provider: 'mystrix2',
+      mystrix_mode: pCfg.mode,
+      online: false,
+      paused,
+      reason: 'mystrix_api_key_missing',
+      queue_count: queueCount,
+      reserved_robux: 0,
+      available_total_robux: 0,
+      max_single_account_robux: 0,
+      max_robux_per_tx: 500,
+      max_order_robux: 0,
+      rplus_rate: rCfg.rplus_rate,
+      last_heartbeat_at: '',
+      accounts: [],
+      mystrix_meta: null,
+    };
+  }
+
+  const keyHash = crypto.createHash('sha1').update(`${pCfg.baseUrl}|${pCfg.apiKey}`).digest('hex').slice(0, 12);
+  const cacheAge = Date.now() - mystrixCache.fetchedAt;
+  let meData = null;
+  let quotasData = null;
+
+  if (!forceRefresh && mystrixCache.data && mystrixCache.keyHash === keyHash && cacheAge < 20_000) {
+    meData = mystrixCache.data.me;
+    quotasData = mystrixCache.data.quotas;
+  } else {
+    try {
+      const qPath = forceRefresh
+        ? '/api/v1/client/roblox/quotas?refresh=1'
+        : '/api/v1/client/roblox/quotas?auto_refresh=1';
+      const [meRes, quotasRes] = await Promise.all([
+        mystrixRequest(pCfg, '/api/v1/client/roblox/me', { timeoutMs: 12000 }),
+        mystrixRequest(pCfg, qPath, { timeoutMs: 15000 }),
+      ]);
+      meData = meRes?.data || meRes || {};
+      quotasData = quotasRes?.data || quotasRes || {};
+      mystrixCache.fetchedAt = Date.now();
+      mystrixCache.keyHash = keyHash;
+      mystrixCache.data = { me: meData, quotas: quotasData };
+    } catch (err) {
+      return {
+        provider: 'mystrix2',
+        mystrix_mode: pCfg.mode,
+        online: false,
+        paused,
+        reason: err.code || 'mystrix_unreachable',
+        error_message: err.message,
+        queue_count: queueCount,
+        reserved_robux: 0,
+        available_total_robux: 0,
+        max_single_account_robux: 0,
+        max_robux_per_tx: 500,
+        max_order_robux: 0,
+        rplus_rate: rCfg.rplus_rate,
+        last_heartbeat_at: '',
+        accounts: [],
+        mystrix_meta: null,
+      };
+    }
+  }
+
+  const rawAccounts = Array.isArray(quotasData?.accounts) ? quotasData.accounts : [];
+  const mappedAccounts = rawAccounts.map((a, idx) => {
+    const lq = a.live_quota || {};
+    const bal = Math.max(0, Math.floor(Number(a.robux_balance ?? a.balance ?? 0) || 0));
+    const dailyLeft = Math.max(0, Math.floor(Number(lq.daily_remaining ?? bal) || 0));
+    const monthlyLeft = Math.max(0, Math.floor(Number(lq.monthly_remaining ?? bal) || 0));
+    const maxNow =
+      lq.has_data && lq.max_sendable_now !== undefined && lq.max_sendable_now !== null
+        ? Math.max(0, Math.floor(Number(lq.max_sendable_now) || 0))
+        : bal;
+    const isActive =
+      String(a.status || 'ACTIVE').toUpperCase() === 'ACTIVE' && !a.paused && maxNow > 0;
+    return {
+      label: a.username || a.display_name || `Account #${a.id || idx + 1}`,
+      roblox_username: String(a.username || ''),
+      balance: bal,
+      daily_left: dailyLeft,
+      monthly_left: monthlyLeft,
+      usable_robux: isActive ? maxNow : 0,
+      status: isActive ? 'ready' : String(a.status || 'paused').toLowerCase(),
+    };
+  });
+
+  const summary = quotasData?.live_quota_summary || meData?.live_quota_summary || {};
+  const totalFromSummary = Number(summary.total_max_sendable_now);
+  const totalFromStock = Number(quotasData?.total_stock_robux ?? meData?.total_stock_robux ?? 0);
+  const sumMapped = mappedAccounts.reduce((s, a) => s + a.usable_robux, 0);
+  const availableTotal = Number.isFinite(totalFromSummary) && totalFromSummary >= 0
+    ? Math.floor(totalFromSummary)
+    : sumMapped > 0
+      ? sumMapped
+      : Math.max(0, Math.floor(totalFromStock));
+
+  const maxSingle = mappedAccounts.reduce((m, a) => Math.max(m, a.usable_robux), 0) || availableTotal;
+  const maxPerTxRaw = Number(meData?.max_robux_per_tx || 500);
+  const maxRobuxPerTx = Number.isFinite(maxPerTxRaw) && maxPerTxRaw > 0 ? Math.floor(maxPerTxRaw) : 500;
+  const monthlyInfo = meData?.monthly_robux_amount || {};
+  const monthlyExhausted =
+    monthlyInfo.unlimited === false &&
+    monthlyInfo.remaining !== undefined &&
+    Number(monthlyInfo.remaining) <= 0;
+
+  let reason = 'ok';
+  if (paused) reason = 'paused_by_admin';
+  else if (monthlyExhausted) reason = 'monthly_limit_exceeded';
+  else if (availableTotal <= 0) reason = 'no_stock_or_quota';
+
+  const online = !paused && !monthlyExhausted && availableTotal > 0;
+
+  return {
+    provider: 'mystrix2',
+    mystrix_mode: pCfg.mode,
+    online,
+    paused,
+    reason,
+    queue_count: queueCount,
+    reserved_robux: 0,
+    available_total_robux: availableTotal,
+    max_single_account_robux: maxSingle,
+    max_robux_per_tx: maxRobuxPerTx,
+    max_order_robux: Math.min(MAX_RPLUS_ROBUX, maxRobuxPerTx, availableTotal),
+    rplus_rate: rCfg.rplus_rate,
+    last_heartbeat_at: new Date(mystrixCache.fetchedAt || Date.now()).toISOString(),
+    accounts: mappedAccounts,
+    mystrix_meta: {
+      package_code: meData?.package_code || '',
+      days_remaining: meData?.days_remaining ?? null,
+      expires_at: meData?.expires_at || '',
+      max_robux_per_tx: maxRobuxPerTx,
+      monthly_robux_amount: monthlyInfo,
+      live_quota_summary: summary,
+      issue_summary: quotasData?.issue_summary || meData?.issue_summary || null,
+    },
+  };
+}
+
 function safeEqual(a, b) {
   const bufA = Buffer.from(String(a || ''), 'utf8');
   const bufB = Buffer.from(String(b || ''), 'utf8');
@@ -508,14 +752,21 @@ export function registerRplusRoutes(
 
   // ==================== PUBLIC / CUSTOMER ROUTES ====================
 
-  app.get('/api/rplus/status', (_req, res) => {
-    const avail = computeRplusAvailability(db, getSetting);
+  app.get('/api/rplus/status', async (_req, res) => {
+    const pCfg = getRplusProviderConfig(getSetting);
+    const avail =
+      pCfg.provider === 'mystrix2'
+        ? await computeMystrixAvailability(db, getSetting)
+        : computeRplusAvailability(db, getSetting);
     res.json({
+      provider: pCfg.provider,
+      mystrix_mode: pCfg.provider === 'mystrix2' ? pCfg.mode : null,
       online: avail.online,
       reason: avail.reason,
       queue_count: avail.queue_count,
       available_total_robux: avail.available_total_robux,
       max_single_account_robux: avail.max_single_account_robux,
+      max_robux_per_tx: avail.max_robux_per_tx || MAX_RPLUS_ROBUX,
       max_order_robux: avail.max_order_robux,
       rplus_rate: avail.rplus_rate,
       last_heartbeat_at: avail.last_heartbeat_at,
@@ -528,6 +779,40 @@ export function registerRplusRoutes(
       if (!q || q.length < 2) {
         return res.status(400).json({ error: 'กรุณากรอกชื่อผู้ใช้ Roblox อย่างน้อย 2 ตัวอักษร' });
       }
+      const pCfg = getRplusProviderConfig(getSetting);
+      if (pCfg.provider === 'mystrix2' && pCfg.apiKey) {
+        try {
+          const chk = await mystrixRequest(pCfg, '/api/v1/client/roblox/users/check', {
+            method: 'POST',
+            body: { target: q.replace(/^@+/, ''), check_transfer_eligibility: true },
+            timeoutMs: 12000,
+          });
+          const u = chk?.data?.user;
+          if (u && (u.user_id || u.username)) {
+            const elig = chk?.data?.transfer_eligibility || null;
+            return res.json({
+              exact: {
+                id: String(u.user_id || ''),
+                username: String(u.username || q.replace(/^@+/, '')),
+                displayName: String(u.display_name || u.username || ''),
+                avatarUrl: String(u.avatar_url || ''),
+                eligibility: elig
+                  ? {
+                      eligible: elig.eligible !== false,
+                      message: String(elig.message || elig.failure_reason || ''),
+                      failure_reason: String(elig.failure_reason || ''),
+                      min_amount: elig.min_amount ?? null,
+                      max_amount: elig.max_amount ?? null,
+                    }
+                  : null,
+              },
+              candidates: [],
+            });
+          }
+        } catch {
+          // Fallback to public Roblox lookup for partial/candidate matches
+        }
+      }
       const result = await lookupRobloxUsers(q);
       res.json(result);
     } catch (err) {
@@ -535,9 +820,13 @@ export function registerRplusRoutes(
     }
   });
 
-  app.post('/api/rplus/orders', requireUser, orderLimiter, (req, res) => {
+  app.post('/api/rplus/orders', requireUser, orderLimiter, async (req, res) => {
     try {
-      const avail = computeRplusAvailability(db, getSetting);
+      const pCfg = getRplusProviderConfig(getSetting);
+      const isMystrix = pCfg.provider === 'mystrix2';
+      const avail = isMystrix
+        ? await computeMystrixAvailability(db, getSetting)
+        : computeRplusAvailability(db, getSetting);
       if (!avail.online) {
         return res.status(503).json({
           error: 'ระบบอัตโนมัติออฟไลน์ชั่วคราว กรุณาติดต่อแอดมิน',
@@ -557,9 +846,10 @@ export function registerRplusRoutes(
       if (robuxAmount < 1) {
         return res.status(400).json({ error: 'จำนวน Robux ที่คำนวณได้ต้องมากกว่า 0' });
       }
-      if (robuxAmount > MAX_RPLUS_ROBUX) {
+      const maxPerOrder = Math.min(MAX_RPLUS_ROBUX, Number(avail.max_robux_per_tx || MAX_RPLUS_ROBUX));
+      if (robuxAmount > maxPerOrder) {
         return res.status(400).json({
-          error: `สั่งได้สูงสุดไม่เกิน ${MAX_RPLUS_ROBUX.toLocaleString('th-TH')} R$ ต่อออเดอร์`,
+          error: `สั่งได้สูงสุดไม่เกิน ${maxPerOrder.toLocaleString('th-TH')} R$ ต่อออเดอร์`,
         });
       }
       if (robuxAmount > avail.available_total_robux) {
@@ -591,14 +881,40 @@ export function registerRplusRoutes(
         }
       }
 
-      // Compute split plan
-      const splitPlan = planSplitChunks(robuxAmount, avail.accounts, avail.reserved_robux);
+      // Mystrix2 pre-check transfer eligibility BEFORE deducting user wallet
+      if (isMystrix) {
+        try {
+          const chk = await mystrixRequest(pCfg, '/api/v1/client/roblox/users/check', {
+            method: 'POST',
+            body: { target: robloxUsername, check_transfer_eligibility: true },
+            timeoutMs: 12000,
+          });
+          const elig = chk?.data?.transfer_eligibility;
+          if (elig && elig.eligible === false) {
+            const reasonMsg = elig.message || elig.failure_reason || 'บัญชีนี้ยังไม่ผ่านเงื่อนไขรับโอน R+';
+            return res.status(400).json({
+              error: `บัญชี @${robloxUsername} ไม่สามารถรับโอน R+ ได้ (${reasonMsg}) — ยังไม่ได้หักเงินในกระเป๋า`,
+            });
+          }
+        } catch (eligErr) {
+          if (eligErr.status === 400 || eligErr.status === 404) {
+            return res.status(400).json({
+              error: mapMystrixErrorTh(eligErr.code, eligErr.message),
+            });
+          }
+        }
+      }
+
+      // Compute split plan (for DDC worker; Mystrix2 handles routing & split-send automatically)
+      const splitPlan = isMystrix
+        ? { is_split: false, rounds: 1, chunks: [{ label: 'mystrix2', amount: robuxAmount }] }
+        : planSplitChunks(robuxAmount, avail.accounts, avail.reserved_robux);
       if (!splitPlan) {
         return res.status(400).json({
           error: `สต็อก Robux คงเหลือรวมไม่เพียงพอในขณะนี้ (คงเหลือ ${avail.available_total_robux.toLocaleString('th-TH')} R$)`,
         });
       }
-      if (splitPlan.is_split && !splitConfirmed) {
+      if (!isMystrix && splitPlan.is_split && !splitConfirmed) {
         return res.status(409).json({
           error: `ออเดอร์นี้ต้องแบ่งส่ง ${splitPlan.rounds} รอบข้ามบัญชีส่ง กรุณากดยืนยันรับทราบเงื่อนไขก่อนสั่งซื้อ`,
           requires_split_confirm: true,
@@ -625,6 +941,10 @@ export function registerRplusRoutes(
       }
 
       const now = new Date().toISOString();
+      let orderId = 0;
+      let jobId = 0;
+      let remainingPoints = 0;
+
       db.exec('BEGIN IMMEDIATE');
       try {
         const user = db.prepare('SELECT id, points FROM users WHERE id = ?').get(req.user.id);
@@ -642,35 +962,39 @@ export function registerRplusRoutes(
           });
         }
 
-        const remainingPoints = user.points - bahtAmount;
+        remainingPoints = user.points - bahtAmount;
         db.prepare('UPDATE users SET points = ?, updated_at = ? WHERE id = ?').run(
           remainingPoints,
           now,
           user.id
         );
 
+        const simTag = isMystrix && pCfg.mode === 'SIMULATION' ? ' [SIMULATION]' : '';
         const title = `เติม Robux R+ ${robuxAmount.toLocaleString('th-TH')} R$ (@${robloxUsername})${
-          splitPlan.is_split ? ` [แบ่งส่ง ${splitPlan.rounds} รอบ]` : ''
-        }`;
-        const deliveryNote = splitPlan.is_split
-          ? `รอคิวจัดส่งอัตโนมัติ (แบ่งส่ง ${splitPlan.rounds} รอบ) ไปยัง @${robloxUsername}`
-          : `รอคิวจัดส่งอัตโนมัติ ไปยัง @${robloxUsername}`;
+          !isMystrix && splitPlan.is_split ? ` [แบ่งส่ง ${splitPlan.rounds} รอบ]` : ''
+        }${simTag}`;
+        const deliveryNote = isMystrix
+          ? `กำลังโอน Robux R+ อัตโนมัติ ไปยัง @${robloxUsername}...`
+          : splitPlan.is_split
+            ? `รอคิวจัดส่งอัตโนมัติ (แบ่งส่ง ${splitPlan.rounds} รอบ) ไปยัง @${robloxUsername}`
+            : `รอคิวจัดส่งอัตโนมัติ ไปยัง @${robloxUsername}`;
 
+        const initStatus = isMystrix ? 'sending' : 'queued';
         const orderInfo = db
           .prepare(
             'INSERT INTO orders (user_id, item_code, item_title, price_points, status, delivery_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
           )
-          .run(user.id, 'RPLUS', title, bahtAmount, 'queued', deliveryNote, now);
-        const orderId = Number(orderInfo.lastInsertRowid);
+          .run(user.id, 'RPLUS', title, bahtAmount, initStatus, deliveryNote, now);
+        orderId = Number(orderInfo.lastInsertRowid);
 
         const jobInfo = db
           .prepare(
             `INSERT INTO rplus_jobs (
                order_id, user_id, idempotency_key, baht_amount, rplus_rate, robux_amount,
                roblox_user_id, roblox_username, roblox_display_name, roblox_avatar_url,
-               contact_info, status, is_split, split_confirmed, split_plan_json,
+               contact_info, status, worker_id, is_split, split_confirmed, split_plan_json,
                created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(
             orderId,
@@ -684,27 +1008,21 @@ export function registerRplusRoutes(
             robloxDisplayName,
             robloxAvatarUrl,
             contactInfo,
+            initStatus,
+            isMystrix ? `mystrix2:${pCfg.mode}` : '',
             splitPlan.is_split ? 1 : 0,
             splitConfirmed ? 1 : 0,
             JSON.stringify(splitPlan.chunks),
             now,
             now
           );
-        const jobId = Number(jobInfo.lastInsertRowid);
+        jobId = Number(jobInfo.lastInsertRowid);
 
         db.prepare(
           'INSERT INTO topup_transactions (user_id, method, amount, points_delta, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(user.id, 'purchase', bahtAmount, -bahtAmount, 'completed', title, now);
 
         db.exec('COMMIT');
-
-        const createdJob = db.prepare('SELECT * FROM rplus_jobs WHERE id = ?').get(jobId);
-        res.json({
-          ok: true,
-          order_id: orderId,
-          remaining_points: remainingPoints,
-          job: attachTransfers(db, [createdJob])[0],
-        });
       } catch (innerErr) {
         try {
           db.exec('ROLLBACK');
@@ -713,6 +1031,119 @@ export function registerRplusRoutes(
         }
         throw innerErr;
       }
+
+      // If using Social24 Mystrix2 API, execute transfer immediately!
+      if (isMystrix) {
+        const txIdemKey = idempotencyKey || `REXIZ_RPLUS_${jobId}`;
+        try {
+          const txRes = await mystrixRequest(pCfg, '/api/v1/client/roblox/transfers/robux', {
+            method: 'POST',
+            body: {
+              target: robloxUserId || robloxUsername,
+              amount: robuxAmount,
+              idempotency_key: txIdemKey,
+              account_id: 0,
+              mode: pCfg.mode,
+            },
+            timeoutMs: 45000,
+          });
+          clearMystrixCache();
+
+          const d = txRes?.data || {};
+          const doneNow = new Date().toISOString();
+          const rxtId = String(d.transfer_request_id || `MYSTRIX-${d.job_id || jobId}`);
+          const isPartial = Boolean(d.partial) && Number(d.amount_sent || 0) < robuxAmount;
+
+          if (isPartial) {
+            const sentAmt = Math.max(0, Math.floor(Number(d.amount_sent || 0)));
+            db.prepare('UPDATE rplus_jobs SET robux_sent = ?, updated_at = ? WHERE id = ?').run(
+              sentAmt,
+              doneNow,
+              jobId
+            );
+            const curJob = db.prepare('SELECT * FROM rplus_jobs WHERE id = ?').get(jobId);
+            const refRes = refundJobRemaining(db, curJob, {
+              failureCode: 'PARTIAL_SEND',
+              failureReasonTh: `โอนได้บางส่วน ${sentAmt.toLocaleString('th-TH')}/${robuxAmount.toLocaleString('th-TH')} R$`,
+            });
+            const finalUser = db.prepare('SELECT points FROM users WHERE id = ?').get(req.user.id);
+            return res.json({
+              ok: true,
+              order_id: orderId,
+              remaining_points: Number(finalUser?.points ?? remainingPoints),
+              job: attachTransfers(db, [refRes.job])[0],
+            });
+          }
+
+          const legs =
+            Array.isArray(d.legs) && d.legs.length > 0
+              ? d.legs
+              : [{ amount: robuxAmount, transfer_request_id: rxtId }];
+          for (let i = 0; i < legs.length; i++) {
+            const leg = legs[i];
+            const legTx = String(leg.transfer_request_id || `${rxtId}-${i + 1}`);
+            try {
+              db.prepare(
+                `INSERT OR IGNORE INTO rplus_job_transfers (
+                   job_id, round_index, sender_account_label, amount_robux, roblox_tx_id, status, created_at
+                 ) VALUES (?, ?, ?, ?, ?, 'sent', ?)`
+              ).run(
+                jobId,
+                i + 1,
+                String(leg.sender_username || leg.account_id || 'mystrix2'),
+                Math.max(1, Math.floor(Number(leg.amount || robuxAmount))),
+                legTx,
+                doneNow
+              );
+            } catch {
+              // ignore duplicate transfer log
+            }
+          }
+
+          const modeSuffix = pCfg.mode === 'SIMULATION' ? ' [โหมดทดสอบ SIMULATION]' : '';
+          db.prepare(
+            `UPDATE rplus_jobs
+             SET status = 'completed', robux_sent = ?, updated_at = ?, completed_at = ?
+             WHERE id = ?`
+          ).run(robuxAmount, doneNow, doneNow, jobId);
+
+          db.prepare("UPDATE orders SET status = 'completed', delivery_note = ? WHERE id = ?").run(
+            `จัดส่ง Robux R+ สำเร็จ ${robuxAmount.toLocaleString('th-TH')} R$ ไปยัง @${robloxUsername} (Ref: ${rxtId})${modeSuffix}`,
+            orderId
+          );
+
+          const finishedJob = db.prepare('SELECT * FROM rplus_jobs WHERE id = ?').get(jobId);
+          return res.json({
+            ok: true,
+            order_id: orderId,
+            remaining_points: remainingPoints,
+            job: attachTransfers(db, [finishedJob])[0],
+          });
+        } catch (txErr) {
+          clearMystrixCache();
+          const curJob = db.prepare('SELECT * FROM rplus_jobs WHERE id = ?').get(jobId);
+          const reasonTh = mapMystrixErrorTh(txErr.code, txErr.message);
+          const refRes = refundJobRemaining(db, curJob, {
+            failureCode: String(txErr.code || 'MYSTRIX_ERROR').slice(0, 64),
+            failureReasonTh: reasonTh,
+          });
+          const finalUser = db.prepare('SELECT points FROM users WHERE id = ?').get(req.user.id);
+          return res.json({
+            ok: true,
+            order_id: orderId,
+            remaining_points: Number(finalUser?.points ?? remainingPoints),
+            job: attachTransfers(db, [refRes.job])[0],
+          });
+        }
+      }
+
+      const createdJob = db.prepare('SELECT * FROM rplus_jobs WHERE id = ?').get(jobId);
+      res.json({
+        ok: true,
+        order_id: orderId,
+        remaining_points: remainingPoints,
+        job: attachTransfers(db, [createdJob])[0],
+      });
     } catch (err) {
       res.status(500).json({ error: err.message || 'สร้างออเดอร์ R+ ไม่สำเร็จ' });
     }
@@ -999,8 +1430,13 @@ export function registerRplusRoutes(
 
   // ==================== ADMIN ROUTES ====================
 
-  app.get('/api/admin/rplus/overview', requireAdmin, (_req, res) => {
-    const availability = computeRplusAvailability(db, getSetting);
+  app.get('/api/admin/rplus/overview', requireAdmin, async (req, res) => {
+    const pCfg = getRplusProviderConfig(getSetting);
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const availability =
+      pCfg.provider === 'mystrix2'
+        ? await computeMystrixAvailability(db, getSetting, { forceRefresh })
+        : computeRplusAvailability(db, getSetting);
     const jobs = db
       .prepare(
         `SELECT j.*, u.username AS buyer_username
@@ -1012,10 +1448,65 @@ export function registerRplusRoutes(
       .all();
 
     res.json({
+      provider: pCfg.provider,
+      mystrix_config: {
+        base_url: pCfg.baseUrl,
+        mode: pCfg.mode,
+        has_api_key: Boolean(pCfg.apiKey),
+        masked_api_key: maskApiKey(pCfg.apiKey),
+      },
       availability,
       worker_secret_configured: Boolean(getWorkerSecret(getSetting)),
       jobs: attachTransfers(db, jobs),
     });
+  });
+
+  app.post('/api/admin/rplus/provider-config', requireAdmin, (req, res) => {
+    const provider = req.body?.provider === 'mystrix2' ? 'mystrix2' : 'ddc_worker';
+    const baseUrl = String(req.body?.base_url || 'https://social24.mystrix2.me')
+      .trim()
+      .replace(/\/+$/, '');
+    const mode = String(req.body?.mode || 'LIVE').trim().toUpperCase() === 'SIMULATION' ? 'SIMULATION' : 'LIVE';
+    const apiKey = String(req.body?.api_key || '').trim();
+
+    if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+      return res.status(400).json({ error: 'Base URL ต้องขึ้นต้นด้วย https:// หรือ http://' });
+    }
+    setSetting('rplus_provider', provider);
+    if (baseUrl) setSetting('rplus_mystrix_base_url', baseUrl);
+    setSetting('rplus_mystrix_mode', mode);
+    if (apiKey) setSetting('rplus_mystrix_api_key', apiKey);
+    clearMystrixCache();
+
+    const updated = getRplusProviderConfig(getSetting);
+    res.json({
+      ok: true,
+      provider: updated.provider,
+      mystrix_config: {
+        base_url: updated.baseUrl,
+        mode: updated.mode,
+        has_api_key: Boolean(updated.apiKey),
+        masked_api_key: maskApiKey(updated.apiKey),
+      },
+    });
+  });
+
+  app.post('/api/admin/rplus/mystrix-test', requireAdmin, async (_req, res) => {
+    const pCfg = getRplusProviderConfig(getSetting);
+    if (!pCfg.apiKey) {
+      return res.status(400).json({ error: 'กรุณาใส่และบันทึก X-API-Key ก่อนทดสอบการเชื่อมต่อ' });
+    }
+    try {
+      const avail = await computeMystrixAvailability(db, getSetting, { forceRefresh: true });
+      if (!avail.mystrix_meta) {
+        return res.status(502).json({
+          error: avail.error_message || `เชื่อมต่อ Mystrix2 ไม่สำเร็จ (${avail.reason})`,
+        });
+      }
+      res.json({ ok: true, availability: avail });
+    } catch (err) {
+      res.status(502).json({ error: err.message || 'เชื่อมต่อ Mystrix2 ไม่สำเร็จ' });
+    }
   });
 
   app.post('/api/admin/rplus/pause', requireAdmin, (req, res) => {

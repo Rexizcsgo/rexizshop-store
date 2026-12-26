@@ -122,13 +122,26 @@ export default function RplusOrderBox({
   const belowMinBaht = bahtInput.trim() !== '' && bahtNum < 1;
 
   const isOnline = Boolean(statusData?.online);
+  const isMystrixProvider = statusData?.provider === 'mystrix2';
   const availableTotal = Number(statusData?.available_total_robux || 0);
   const maxSingleAccount = Number(statusData?.max_single_account_robux || 0);
-  const maxOrderRobux = Math.min(MAX_RPLUS_ROBUX, availableTotal);
-  const needsSplit = isOnline && calcRobux > 0 && calcRobux <= maxOrderRobux && calcRobux > maxSingleAccount;
+  const effectiveMaxPerTx = Math.min(
+    MAX_RPLUS_ROBUX,
+    Number(statusData?.max_robux_per_tx) || MAX_RPLUS_ROBUX
+  );
+  const maxOrderRobux = Math.min(effectiveMaxPerTx, availableTotal);
+  const needsSplit =
+    !isMystrixProvider &&
+    isOnline &&
+    calcRobux > 0 &&
+    calcRobux <= maxOrderRobux &&
+    calcRobux > maxSingleAccount;
 
-  const exceedsLimit = calcRobux > MAX_RPLUS_ROBUX;
+  const exceedsLimit = calcRobux > effectiveMaxPerTx;
   const exceedsStock = isOnline && calcRobux > availableTotal;
+  const profileIneligible = Boolean(
+    selectedProfile?.eligibility && selectedProfile.eligibility.eligible === false
+  );
 
   // Debounced Roblox lookup
   const runLookup = useCallback(async (rawName) => {
@@ -188,6 +201,7 @@ export default function RplusOrderBox({
     calcRobux >= 1 &&
     !exceedsLimit &&
     !exceedsStock &&
+    !profileIneligible &&
     Boolean(selectedProfile && profileConfirmed) &&
     chkAge &&
     chkQuota &&
@@ -480,7 +494,12 @@ export default function RplusOrderBox({
             className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm font-bold text-white outline-none focus:border-cyan-400"
           />
           <div className="text-[11px] text-slate-400">
-            ขั้นต่ำ 1 บาท • สูงสุดไม่เกิน {MAX_RPLUS_ROBUX.toLocaleString('th-TH')} R$ ต่อออเดอร์
+            ขั้นต่ำ 1 บาท • สูงสุดไม่เกิน {effectiveMaxPerTx.toLocaleString('th-TH')} R$ ต่อออเดอร์
+            {isMystrixProvider && statusData?.mystrix_mode === 'SIMULATION' && (
+              <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                โหมดทดสอบ SIMULATION
+              </span>
+            )}
           </div>
           {belowMinBaht && (
             <div className="text-xs font-bold text-rose-400">
@@ -489,7 +508,7 @@ export default function RplusOrderBox({
           )}
           {exceedsLimit && (
             <div className="text-xs font-bold text-rose-400">
-              เกินลิมิตสูงสุด 5,000 R$ ต่อออเดอร์ กรุณาลดงบประมาณลง
+              เกินลิมิตสูงสุด {effectiveMaxPerTx.toLocaleString('th-TH')} R$ ต่อออเดอร์ กรุณาลดงบประมาณลง
             </div>
           )}
           {!exceedsLimit && exceedsStock && (
@@ -553,6 +572,19 @@ export default function RplusOrderBox({
                 <div className="text-xs font-medium text-emerald-300 truncate">
                   @{selectedProfile.username}
                 </div>
+                {selectedProfile.eligibility && (
+                  <div
+                    className={`mt-1 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                      selectedProfile.eligibility.eligible
+                        ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/30'
+                        : 'bg-rose-500/20 text-rose-200 border border-rose-500/40'
+                    }`}
+                  >
+                    {selectedProfile.eligibility.eligible
+                      ? '✓ ตรวจสอบแล้ว: บัญชีนี้พร้อมรับโอน R+ 100%'
+                      : `⚠ รับโอนไม่ได้: ${selectedProfile.eligibility.message || 'ไม่ผ่านเงื่อนไข R+'}`}
+                  </div>
+                )}
               </div>
             </div>
 
