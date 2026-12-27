@@ -197,7 +197,11 @@ function mapMystrixErrorTh(code, fallbackMsg = '') {
     ROBLOX_CHALLENGE_REQUIRED: 'บัญชีผู้โอนติดตรวจสอบความปลอดภัยชั่วคราว กรุณาลองใหม่',
     ROBLOX_TRANSFER_RECEIVERNOTALLOWED: 'บัญชีผู้รับไม่สามารถรับโอน Robux R+ ได้ (อายุต่ำกว่า 16+ หรือติดลิมิตรับรายวัน/รายเดือน)',
   };
-  return map[c] || fallbackMsg || 'ไม่สามารถโอน Robux R+ ได้ในขณะนี้';
+  const base = map[c] || fallbackMsg || 'ไม่สามารถโอน Robux R+ ได้ในขณะนี้';
+  if (map[c] && fallbackMsg && fallbackMsg !== base) {
+    return `${base} (${fallbackMsg})`;
+  }
+  return base;
 }
 
 async function computeMystrixAvailability(db, getSetting, { forceRefresh = false } = {}) {
@@ -313,7 +317,13 @@ async function computeMystrixAvailability(db, getSetting, { forceRefresh = false
       : Math.max(0, Math.floor(totalFromStock));
 
   const maxSingle = mappedAccounts.reduce((m, a) => Math.max(m, a.usable_robux), 0) || availableTotal;
-  const maxPerTxRaw = Number(meData?.max_robux_per_tx || 500);
+  const maxPerTxRaw = Number(
+    meData?.max_robux_per_tx ??
+      meData?.package?.max_robux_per_tx ??
+      meData?.limits?.max_robux_per_tx ??
+      quotasData?.package_quota?.max_robux_per_tx ??
+      500
+  );
   const maxRobuxPerTx = Number.isFinite(maxPerTxRaw) && maxPerTxRaw > 0 ? Math.floor(maxPerTxRaw) : 500;
   const monthlyInfo = meData?.monthly_robux_amount || {};
   const monthlyExhausted =
