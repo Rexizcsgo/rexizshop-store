@@ -103,7 +103,7 @@ export default function RplusOrderBox({
       } catch {
         // ignore transient poll error
       }
-    }, 3000);
+    }, 1500);
     return () => clearInterval(timer);
   }, [activeJob, onRefreshUser, fetchStatus]);
 
@@ -414,7 +414,7 @@ export default function RplusOrderBox({
               </span>
             </div>
             <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold text-cyan-300 border border-cyan-500/30">
-              {activeJob.status === 'queued' && 'รอคิวจัดส่ง'}
+              {activeJob.status === 'queued' && 'รอคิว'}
               {activeJob.status === 'claimed' && 'กำลังเตรียมจัดส่ง'}
               {activeJob.status === 'sending' && 'กำลังโอน Robux...'}
               {activeJob.status === 'completed' && 'จัดส่งสำเร็จครบแล้ว'}
@@ -423,6 +423,12 @@ export default function RplusOrderBox({
               {activeJob.status === 'needs_review' && 'รอแอดมินตรวจสอบ'}
             </span>
           </div>
+
+          {activeJob.status === 'queued' && (
+            <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">
+              บันทึกออเดอร์ #{activeJob.order_id} เข้าคิวโอนเรียบร้อยแล้ว ระบบกำลังโอนให้ @{activeJob.roblox_username} โดยอัตโนมัติ (หน้านี้จะอัปเดตสถานะตามผลจริงทันที)
+            </div>
+          )}
 
           <div className="text-xs text-slate-300 space-y-1">
             <div>
