@@ -299,6 +299,7 @@ export default function AdminPage() {
     orig_price: '',
     custom_image: '',
   });
+  const [flashItemSearch, setFlashItemSearch] = useState('');
   const [uploadingFlashImg, setUploadingFlashImg] = useState(false);
   const [savingFlashSale, setSavingFlashSale] = useState(false);
   const [curPw, setCurPw] = useState('');
@@ -710,7 +711,46 @@ export default function AdminPage() {
     }
   }, [authed, tab, dashMonth, dashDate, loadDashboardStats]);
 
-  const handleAddDdcRental = () => {
+  const persistTftCostCfg = async (cfgToSave, toastMsg = 'บันทึกต้นทุนเฉลี่ย TFT เรียบร้อย') => {
+    setSavingTftCostCfg(true);
+    try {
+      const cleanSignupLogs = (cfgToSave.signup_logs || []).map((s) => ({
+        id: String(s.id || ''),
+        label: String(s.label || '').trim(),
+        cost: Math.max(0, Number(s.cost) || 0),
+        account_count: Math.max(0, Math.round(Number(s.account_count) || 0)),
+        date: String(s.date || '').trim(),
+      }));
+      const signupLogsTotal = cleanSignupLogs.reduce((sum, s) => sum + s.cost, 0);
+      const payload = {
+        rentals: (cfgToSave.rentals || []).map((r) => ({
+          id: String(r.id || ''),
+          label: String(r.label || '').trim(),
+          cost: Math.max(0, Number(r.cost) || 0),
+          start_date: String(r.start_date || '').trim(),
+          expires_at: String(r.expires_at || '').trim(),
+        })),
+        signup_logs: cleanSignupLogs,
+        extra_signup_total: signupLogsTotal,
+        signup_cost_per_id: Math.max(0, Number(cfgToSave.signup_cost_per_id) || 0),
+        note: String(cfgToSave.note || '').trim(),
+      };
+      const val = Math.max(0, Math.round(Number(tftUnitCostInput) || 0));
+      const updated = await api.saveAdminSettings({
+        tft_unit_cost: String(val),
+        tft_cost_config_json: JSON.stringify(payload),
+      });
+      setSettings(updated);
+      if (toastMsg) showToast(toastMsg);
+      loadDashboardStats(dashMonth, dashDate);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSavingTftCostCfg(false);
+    }
+  };
+
+  const handleAddDdcRental = async () => {
     const costNum = Math.max(0, Number(ddcForm.cost) || 0);
     if (costNum <= 0) {
       showToast('กรุณากรอกค่าเช่าเครื่องคอมพ์ (DDC) ที่มากกว่า 0', 'error');
@@ -723,14 +763,16 @@ export default function AdminPage() {
       start_date: String(ddcForm.start_date || '').trim(),
       expires_at: String(ddcForm.expires_at || '').trim(),
     };
-    setTftCostCfg((prev) => ({
-      ...prev,
-      rentals: [...(prev.rentals || []), nextItem],
-    }));
+    const nextCfg = {
+      ...tftCostCfg,
+      rentals: [...(tftCostCfg.rentals || []), nextItem],
+    };
+    setTftCostCfg(nextCfg);
     setDdcForm({ label: '', cost: '', start_date: '', expires_at: '' });
+    await persistTftCostCfg(nextCfg, 'เพิ่มและบันทึกรายการเครื่องเช่า DDC เรียบร้อย');
   };
 
-  const handleAddSignupLog = () => {
+  const handleAddSignupLog = async () => {
     const costNum = Math.max(0, Number(signupForm.cost) || 0);
     const accNum = Math.max(0, Math.round(Number(signupForm.account_count) || 0));
     if (costNum <= 0) {
@@ -747,49 +789,17 @@ export default function AdminPage() {
       account_count: accNum,
       date: String(signupForm.date || '').trim() || todayTh,
     };
-    setTftCostCfg((prev) => ({
-      ...prev,
-      signup_logs: [...(prev.signup_logs || []), nextItem],
-    }));
+    const nextCfg = {
+      ...tftCostCfg,
+      signup_logs: [...(tftCostCfg.signup_logs || []), nextItem],
+    };
+    setTftCostCfg(nextCfg);
     setSignupForm({ label: '', cost: '', account_count: '', date: '' });
+    await persistTftCostCfg(nextCfg, 'เพิ่มและบันทึกรายการค่าสมัคร/ซื้อไอดีเรียบร้อย');
   };
 
   const handleSaveTftUnitCost = async () => {
-    setSavingTftCostCfg(true);
-    try {
-      const cleanSignupLogs = (tftCostCfg.signup_logs || []).map((s) => ({
-        id: String(s.id || ''),
-        label: String(s.label || '').trim(),
-        cost: Math.max(0, Number(s.cost) || 0),
-        account_count: Math.max(0, Math.round(Number(s.account_count) || 0)),
-        date: String(s.date || '').trim(),
-      }));
-      const signupLogsTotal = cleanSignupLogs.reduce((sum, s) => sum + s.cost, 0);
-      const payload = {
-        rentals: (tftCostCfg.rentals || []).map((r) => ({
-          id: String(r.id || ''),
-          label: String(r.label || '').trim(),
-          cost: Math.max(0, Number(r.cost) || 0),
-          start_date: String(r.start_date || '').trim(),
-          expires_at: String(r.expires_at || '').trim(),
-        })),
-        signup_logs: cleanSignupLogs,
-        extra_signup_total: signupLogsTotal,
-        signup_cost_per_id: Math.max(0, Number(tftCostCfg.signup_cost_per_id) || 0),
-        note: String(tftCostCfg.note || '').trim(),
-      };
-      const val = Math.max(0, Math.round(Number(tftUnitCostInput) || 0));
-      await api.saveAdminSettings({
-        tft_unit_cost: String(val),
-        tft_cost_config_json: JSON.stringify(payload),
-      });
-      showToast('บันทึกต้นทุนเฉลี่ย TFT เรียบร้อย');
-      loadDashboardStats(dashMonth, dashDate);
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setSavingTftCostCfg(false);
-    }
+    await persistTftCostCfg(tftCostCfg, 'บันทึกต้นทุนเฉลี่ย TFT เรียบร้อย');
   };
 
   const handleUploadFlashCustomImg = async (e) => {
@@ -2019,7 +2029,17 @@ export default function AdminPage() {
     e.preventDefault();
     setSavingSettings(true);
     try {
-      const updated = await api.saveAdminSettings(settings);
+      // Never overwrite dedicated JSON settings (DDC/TFT cost, Flash Sale, Roblox, Slides, Recommended) from generic store settings form
+      const {
+        tft_cost_config_json: _ignoreTftCost,
+        tft_unit_cost: _ignoreTftUnit,
+        flash_sale_json: _ignoreFlash,
+        roblox_config_json: _ignoreRoblox,
+        home_slides_json: _ignoreSlides,
+        recommended_items_json: _ignoreRec,
+        ...generalSettings
+      } = settings || {};
+      const updated = await api.saveAdminSettings(generalSettings);
       setSettings(updated);
       showToast('บันทึกการตั้งค่าร้านเรียบร้อย');
     } catch (err) {
@@ -2628,12 +2648,14 @@ export default function AdminPage() {
                               </div>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setTftCostCfg((prev) => ({
-                                    ...prev,
-                                    rentals: prev.rentals.filter((_, i) => i !== idx),
-                                  }))
-                                }
+                                onClick={() => {
+                                  const nextCfg = {
+                                    ...tftCostCfg,
+                                    rentals: (tftCostCfg.rentals || []).filter((_, i) => i !== idx),
+                                  };
+                                  setTftCostCfg(nextCfg);
+                                  persistTftCostCfg(nextCfg, 'ลบรายการเครื่องเช่า DDC เรียบร้อย');
+                                }}
                                 className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15"
                                 title="ลบรายการเครื่องเช่า"
                               >
@@ -2723,12 +2745,14 @@ export default function AdminPage() {
                               </div>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setTftCostCfg((prev) => ({
-                                    ...prev,
-                                    signup_logs: prev.signup_logs.filter((_, i) => i !== idx),
-                                  }))
-                                }
+                                onClick={() => {
+                                  const nextCfg = {
+                                    ...tftCostCfg,
+                                    signup_logs: (tftCostCfg.signup_logs || []).filter((_, i) => i !== idx),
+                                  };
+                                  setTftCostCfg(nextCfg);
+                                  persistTftCostCfg(nextCfg, 'ลบรายการค่าสมัคร/ซื้อไอดีเรียบร้อย');
+                                }}
                                 className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15"
                                 title="ลบรายการค่าสมัคร"
                               >
@@ -5872,49 +5896,119 @@ export default function AdminPage() {
                         className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
                       />
                     </>
-                  ) : (
-                    <select
-                      value={flashAddForm.ref_id}
-                      onChange={(e) => setFlashAddForm((p) => ({ ...p, ref_id: e.target.value }))}
-                      className="sm:col-span-4 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
-                    >
-                      <option value="">-- เลือกสินค้า --</option>
-                      {flashAddForm.game === 'golden_spatula' &&
-                        listings
-                          .filter((l) => l.game !== 'roblox' && l.status === 'available')
-                          .sort((a, b) =>
-                            String(a.code || '').localeCompare(String(b.code || ''), undefined, {
-                              numeric: true,
-                            })
-                          )
-                          .map((l) => (
-                            <option key={l.code} value={l.code}>
-                              {l.code} — {l.title} (฿{Number(l.price_cash || 0).toLocaleString('th-TH')})
+                  ) : (() => {
+                    const q = flashItemSearch.trim().toLowerCase();
+                    const filteredOptions =
+                      flashAddForm.game === 'golden_spatula'
+                        ? listings
+                            .filter((l) => l.game !== 'roblox' && l.status === 'available')
+                            .filter(
+                              (l) =>
+                                !q ||
+                                String(l.code || '').toLowerCase().includes(q) ||
+                                String(l.title || '').toLowerCase().includes(q)
+                            )
+                            .sort((a, b) =>
+                              String(a.code || '').localeCompare(String(b.code || ''), undefined, {
+                                numeric: true,
+                              })
+                            )
+                            .map((l) => ({
+                              value: l.code,
+                              label: `${l.code} — ${l.title} (฿${Number(l.price_cash || 0).toLocaleString('th-TH')})`,
+                            }))
+                        : flashAddForm.game === 'roblox'
+                          ? listings
+                              .filter((l) => l.game === 'roblox' && l.status === 'available')
+                              .filter(
+                                (l) =>
+                                  !q ||
+                                  String(l.code || '').toLowerCase().includes(q) ||
+                                  String(l.title || '').toLowerCase().includes(q)
+                              )
+                              .sort((a, b) =>
+                                String(a.code || '').localeCompare(String(b.code || ''), undefined, {
+                                  numeric: true,
+                                })
+                              )
+                              .map((l) => ({
+                                value: l.code,
+                                label: `${l.code} — ${l.title} (฿${Number(l.price_cash || 0).toLocaleString('th-TH')})`,
+                              }))
+                          : tftChibisAdmin
+                              .filter((c) => c.in_stock)
+                              .filter((c) => !q || String(c.name || '').toLowerCase().includes(q))
+                              .map((c) => ({
+                                value: c.id,
+                                label: `${c.name} (${c.stock_count} ชิ้น • ฿${Number(c.price_cash || 0).toLocaleString('th-TH')})`,
+                              }));
+                    return (
+                      <div className="sm:col-span-4 space-y-1.5">
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={flashItemSearch}
+                            onChange={(e) => {
+                              const nextQ = e.target.value;
+                              setFlashItemSearch(nextQ);
+                              const low = nextQ.trim().toLowerCase();
+                              if (low) {
+                                const matchList =
+                                  flashAddForm.game === 'tft'
+                                    ? tftChibisAdmin.filter(
+                                        (c) => c.in_stock && String(c.name || '').toLowerCase().includes(low)
+                                      )
+                                    : listings.filter(
+                                        (l) =>
+                                          (flashAddForm.game === 'roblox'
+                                            ? l.game === 'roblox'
+                                            : l.game !== 'roblox') &&
+                                          l.status === 'available' &&
+                                          (String(l.code || '').toLowerCase().includes(low) ||
+                                            String(l.title || '').toLowerCase().includes(low))
+                                      );
+                                if (matchList.length === 1) {
+                                  setFlashAddForm((p) => ({
+                                    ...p,
+                                    ref_id:
+                                      flashAddForm.game === 'tft'
+                                        ? matchList[0].id
+                                        : matchList[0].code,
+                                  }));
+                                }
+                              }
+                            }}
+                            placeholder="พิมพ์ค้นหารหัส/ชื่อ เช่น GS0077, Gwen..."
+                            className="w-full rounded-xl border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-7 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
+                          />
+                          {flashItemSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setFlashItemSearch('')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          value={flashAddForm.ref_id}
+                          onChange={(e) => setFlashAddForm((p) => ({ ...p, ref_id: e.target.value }))}
+                          className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
+                        >
+                          <option value="">
+                            -- เลือกสินค้า ({filteredOptions.length} รายการ) --
+                          </option>
+                          {filteredOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
                             </option>
                           ))}
-                      {flashAddForm.game === 'roblox' &&
-                        listings
-                          .filter((l) => l.game === 'roblox' && l.status === 'available')
-                          .sort((a, b) =>
-                            String(a.code || '').localeCompare(String(b.code || ''), undefined, {
-                              numeric: true,
-                            })
-                          )
-                          .map((l) => (
-                            <option key={l.code} value={l.code}>
-                              {l.code} — {l.title} (฿{Number(l.price_cash || 0).toLocaleString('th-TH')})
-                            </option>
-                          ))}
-                      {flashAddForm.game === 'tft' &&
-                        tftChibisAdmin
-                          .filter((c) => c.in_stock)
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.stock_count} ชิ้น • ฿{c.price_cash || 0})
-                            </option>
-                          ))}
-                    </select>
-                  )}
+                        </select>
+                      </div>
+                    );
+                  })()}
 
                   <input
                     type="number"
