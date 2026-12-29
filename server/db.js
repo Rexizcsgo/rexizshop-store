@@ -154,6 +154,18 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_tft_stock_chibi_status ON tft_stock_items (chibi_id, status, id ASC);
 
+  CREATE TABLE IF NOT EXISTS tft_unmatched_stock (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    raw_id TEXT NOT NULL,
+    raw_password TEXT NOT NULL,
+    raw_reward TEXT NOT NULL,
+    raw_line TEXT NOT NULL,
+    dedupe_key TEXT UNIQUE,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_tft_unmatched_created ON tft_unmatched_stock (id DESC);
+
   CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL DEFAULT 'event',

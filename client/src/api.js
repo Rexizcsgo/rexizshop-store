@@ -238,6 +238,20 @@ export const api = {
       `/api/admin/tft/stock${chibiId ? `?chibi_id=${encodeURIComponent(chibiId)}` : ''}`,
       { method: 'DELETE', auth: true }
     ),
+  getAdminTftUnmatched: () => request('/api/admin/tft/unmatched', { auth: true }),
+  assignAdminTftUnmatched: (itemId, chibi_id) =>
+    request(`/api/admin/tft/unmatched/${encodeURIComponent(itemId)}/assign`, {
+      method: 'POST',
+      auth: true,
+      json: { chibi_id },
+    }),
+  deleteAdminTftUnmatched: (itemId) =>
+    request(`/api/admin/tft/unmatched/${encodeURIComponent(itemId)}`, {
+      method: 'DELETE',
+      auth: true,
+    }),
+  clearAdminTftUnmatched: () =>
+    request('/api/admin/tft/unmatched', { method: 'DELETE', auth: true }),
 
   // Admin Posts (Events & Articles)
   getAdminPosts: () => request('/api/admin/posts', { auth: true }),

@@ -253,6 +253,10 @@ export default function AdminPage() {
   const [tftJsonDefaultPrice, setTftJsonDefaultPrice] = useState('');
   const [importingTftJson, setImportingTftJson] = useState(false);
   const [tftJsonReport, setTftJsonReport] = useState(null);
+  const [tftUnmatched, setTftUnmatched] = useState([]);
+  const [unmatchedPickMap, setUnmatchedPickMap] = useState({});
+  const [assigningUnmatchedId, setAssigningUnmatchedId] = useState(null);
+  const [clearingUnmatched, setClearingUnmatched] = useState(false);
 
   // Settings
   const [settings, setSettings] = useState({});
@@ -328,10 +332,11 @@ export default function AdminPage() {
   const loadDashboardData = useCallback(async () => {
     setLoadingListings(true);
     try {
-      const [listData, setData, tftData, userData, postsData] = await Promise.all([
+      const [listData, setData, tftData, unmatchedData, userData, postsData] = await Promise.all([
         api.getAdminListings(),
         api.getAdminSettings(),
         api.getAdminTftChibis().catch(() => ({ chibis: [], stats: {} })),
+        api.getAdminTftUnmatched().catch(() => ({ items: [] })),
         api.getAdminUsers().catch(() => ({ users: [] })),
         api.getAdminPosts().catch(() => ({ posts: [] })),
       ]);
@@ -419,6 +424,7 @@ export default function AdminPage() {
         total_available_items: tftData.stats?.total_available_items ?? 0,
         total_sold_items: tftData.stats?.total_sold_items ?? 0,
       });
+      setTftUnmatched(unmatchedData?.items || []);
       setUsersList(userData.users || []);
       setPostsList(postsData.posts || []);
     } catch (err) {
@@ -1758,13 +1764,75 @@ export default function AdminPage() {
       showToast(
         `นำเข้าสต็อก TFT สำเร็จ: เพิ่มใหม่ ${res.added_entries} ไอดี${
           res.duplicate_skipped ? ` (ข้ามซ้ำ ${res.duplicate_skipped})` : ''
-        }`
+        }${res.unmatched_saved ? ` • เก็บจับคู่ไม่ได้ ${res.unmatched_saved} ไอดี` : ''}`
       );
       await loadDashboardData();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
       setImportingTftJson(false);
+    }
+  };
+
+  const handleAssignUnmatched = async (item) => {
+    const chibiId = unmatchedPickMap[item.id] || '';
+    if (!chibiId) {
+      showToast('กรุณาเลือกชื่อจิบิที่ต้องการจับคู่ก่อน', 'error');
+      return;
+    }
+    setAssigningUnmatchedId(item.id);
+    try {
+      const res = await api.assignAdminTftUnmatched(item.id, chibiId);
+      showToast(
+        res.added
+          ? `ย้าย ${item.raw_id} เข้าสต็อก "${res.chibi_name}" แล้ว`
+          : `ไอดี ${item.raw_id} มีอยู่ในสต็อกแล้ว (ลบออกจากคิวค้างแล้ว)`
+      );
+      setUnmatchedPickMap((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      await loadDashboardData();
+    } catch (err) {
+      showToast(err.message || 'ย้ายเข้าสต็อกไม่สำเร็จ', 'error');
+    } finally {
+      setAssigningUnmatchedId(null);
+    }
+  };
+
+  const handleDeleteUnmatched = async (itemId) => {
+    try {
+      await api.deleteAdminTftUnmatched(itemId);
+      setTftUnmatched((prev) => prev.filter((x) => x.id !== itemId));
+      showToast('ลบรายการออกจากคิวค้างจับคู่แล้ว');
+    } catch (err) {
+      showToast(err.message || 'ลบไม่สำเร็จ', 'error');
+    }
+  };
+
+  const handleClearUnmatched = async () => {
+    if (!window.confirm(`ต้องการล้างไอดีที่จับคู่ไม่ได้ทั้งหมด (${tftUnmatched.length} ไอดี) ใช่ไหม?`)) return;
+    setClearingUnmatched(true);
+    try {
+      await api.clearAdminTftUnmatched();
+      setTftUnmatched([]);
+      showToast('ล้างรายการค้างจับคู่ทั้งหมดแล้ว');
+    } catch (err) {
+      showToast(err.message || 'ล้างไม่สำเร็จ', 'error');
+    } finally {
+      setClearingUnmatched(false);
+    }
+  };
+
+  const handleCopyAllUnmatched = async () => {
+    if (!tftUnmatched.length) return;
+    const text = tftUnmatched.map((x) => x.raw_line || `${x.raw_id}:${x.raw_password}:${x.raw_reward}`).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`คัดลอกไอดีค้างจับคู่ทั้งหมด ${tftUnmatched.length} บรรทัดแล้ว`);
+    } catch {
+      showToast('คัดลอกไม่สำเร็จ', 'error');
     }
   };
 
@@ -3883,8 +3951,134 @@ export default function AdminPage() {
                   {tftJsonReport.unmatched?.length > 0 && (
                     <div className="text-amber-300">
                       จับคู่ไม่ได้ ({tftJsonReport.unmatched.length}): {tftJsonReport.unmatched.join(', ')}
+                      {tftJsonReport.unmatched_saved > 0
+                        ? ` — ระบบบันทึกเก็บไว้ด้านล่างแล้ว (${tftJsonReport.unmatched_saved} ไอดี)`
+                        : ''}
                     </div>
                   )}
+                </div>
+              )}
+            </div>
+
+            {/* 1.5 Unmatched TFT Accounts Vault */}
+            <div className={`rounded-2xl border p-5 space-y-3 ${tftUnmatched.length > 0 ? 'border-amber-500/40 bg-amber-950/15' : 'border-slate-800 bg-[#0e1526]'}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                    <AlertTriangle className={`h-4 w-4 ${tftUnmatched.length > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
+                    ไอดี TFT ที่จับคู่ชื่อไม่ได้ (เก็บไว้อัตโนมัติกันลืม)
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${tftUnmatched.length > 0 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-400'}`}>
+                      {tftUnmatched.length} ไอดี
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    ไอดีที่ชื่อ OCR เพี้ยนจนจับคู่ไม่ได้จะถูกเก็บไว้ที่นี่ถาวร สามารถเลือกจิบิที่ถูกต้องแล้วย้ายเข้าสต็อกได้ทันที หรือคัดลอกเก็บไว้เช็กภายหลัง
+                  </p>
+                </div>
+                {tftUnmatched.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyAllUnmatched}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      คัดลอกทั้งหมด ({tftUnmatched.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingUnmatched}
+                      onClick={handleClearUnmatched}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      ล้างทั้งหมด
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {tftUnmatched.length === 0 ? (
+                <div className="rounded-xl border border-slate-800/80 bg-slate-950/40 px-4 py-3 text-xs text-slate-500">
+                  ไม่มีไอดีค้างจับคู่ในขณะนี้ — เมื่อมีการนำเข้า JSON แล้วชื่อเพี้ยนจับคู่ไม่ได้ ระบบจะเก็บไว้ให้ที่นี่อัตโนมัติ
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                  {tftUnmatched.map((item) => {
+                    const picked = unmatchedPickMap[item.id] || '';
+                    const isBusy = assigningUnmatchedId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-amber-500/25 bg-slate-950/70 p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                              OCR: {item.raw_reward}
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              {item.created_at ? new Date(item.created_at).toLocaleString('th-TH') : ''}
+                            </span>
+                          </div>
+                          <div className="font-mono text-xs text-cyan-200 break-all">
+                            {item.raw_id}:{item.raw_password}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <select
+                            value={picked}
+                            onChange={(e) =>
+                              setUnmatchedPickMap((prev) => ({ ...prev, [item.id]: e.target.value }))
+                            }
+                            className="w-56 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-amber-400"
+                          >
+                            <option value="">-- เลือกจิบิที่ถูกต้อง --</option>
+                            {[...tftChibisAdmin]
+                              .sort((a, b) => a.name.localeCompare(b.name))
+                              .map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!picked || isBusy}
+                            onClick={() => handleAssignUnmatched(item)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                          >
+                            {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                            ย้ายเข้าสต็อก
+                          </button>
+                          <button
+                            type="button"
+                            title="คัดลอกบรรทัดนี้"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(item.raw_line || `${item.raw_id}:${item.raw_password}:${item.raw_reward}`);
+                                showToast(`คัดลอก ${item.raw_id} แล้ว`);
+                              } catch {
+                                showToast('คัดลอกไม่สำเร็จ', 'error');
+                              }
+                            }}
+                            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:border-cyan-400 hover:text-cyan-300"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="ลบรายการนี้"
+                            onClick={() => handleDeleteUnmatched(item.id)}
+                            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

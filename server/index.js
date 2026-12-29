@@ -2832,6 +2832,69 @@ app.delete('/api/admin/tft/stock', requireAdmin, adminActionLimiter, (req, res) 
   res.json({ ok: true, ...result });
 });
 
+app.get('/api/admin/tft/unmatched', requireAdmin, (_req, res) => {
+  const rows = db
+    .prepare('SELECT id, raw_id, raw_password, raw_reward, raw_line, created_at FROM tft_unmatched_stock ORDER BY id DESC')
+    .all();
+  res.json({ items: rows, total: rows.length });
+});
+
+app.post('/api/admin/tft/unmatched/:id/assign', requireAdmin, adminActionLimiter, (req, res) => {
+  const itemId = Number(req.params.id);
+  const chibiId = String(req.body?.chibi_id || '').trim();
+  if (!Number.isFinite(itemId) || itemId <= 0 || !chibiId) {
+    return res.status(400).json({ error: 'กรุณาเลือกจิบิที่ต้องการจับคู่' });
+  }
+  const row = db.prepare('SELECT * FROM tft_unmatched_stock WHERE id = ?').get(itemId);
+  if (!row) return res.status(404).json({ error: 'ไม่พบไอดีค้างจับคู่นี้' });
+  const chibi = db.prepare('SELECT id, name, price_cash FROM tft_chibis WHERE id = ?').get(chibiId);
+  if (!chibi) return res.status(404).json({ error: 'ไม่พบจิบิที่เลือกในแคตตาล็อก' });
+
+  const now = new Date().toISOString();
+  const deliveryLine = `${row.raw_id}:${row.raw_password}:${chibi.name}`;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const info = db
+      .prepare(
+        `INSERT OR IGNORE INTO tft_stock_items (chibi_id, delivery_line, dedupe_key, status, created_at)
+         VALUES (?, ?, ?, 'available', ?)`
+      )
+      .run(chibi.id, deliveryLine, row.dedupe_key, now);
+    db.prepare('DELETE FROM tft_unmatched_stock WHERE id = ?').run(itemId);
+    if (!chibi.price_cash || Number(chibi.price_cash) < 100) {
+      db.prepare('UPDATE tft_chibis SET price_cash = 100, updated_at = ? WHERE id = ?').run(now, chibi.id);
+    }
+    recalculateTftStockCounts();
+    db.exec('COMMIT');
+    res.json({
+      ok: true,
+      added: Number(info.changes || 0) > 0,
+      chibi_name: chibi.name,
+    });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    res.status(500).json({ error: err.message || 'ย้ายเข้าสต็อกไม่สำเร็จ' });
+  }
+});
+
+app.delete('/api/admin/tft/unmatched/:id', requireAdmin, adminActionLimiter, (req, res) => {
+  const itemId = Number(req.params.id);
+  if (!Number.isFinite(itemId) || itemId <= 0) {
+    return res.status(400).json({ error: 'รหัสรายการไม่ถูกต้อง' });
+  }
+  db.prepare('DELETE FROM tft_unmatched_stock WHERE id = ?').run(itemId);
+  res.json({ ok: true, deleted_id: itemId });
+});
+
+app.delete('/api/admin/tft/unmatched', requireAdmin, adminActionLimiter, (_req, res) => {
+  const info = db.prepare('DELETE FROM tft_unmatched_stock').run();
+  res.json({ ok: true, deleted: Number(info.changes || 0) });
+});
+
 // ========================
 // ADMIN POSTS (EVENTS & ARTICLES)
 // ========================

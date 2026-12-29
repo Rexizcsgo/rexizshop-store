@@ -535,6 +535,7 @@ export function importTftStockFromJson(entries = [], { mode = 'add', default_pri
   });
 
   const parsedItems = [];
+  const unmatchedEntries = [];
   const matchLog = new Map(); // rawReward -> { raw, matched_name, score, count }
   const unmatched = [];
   let invalidLineCount = 0;
@@ -573,6 +574,19 @@ export function importTftStockFromJson(entries = [], { mode = 'add', default_pri
     const hit = fuzzyMatchTftChibi(rawReward, candidates);
     if (!hit) {
       unmatched.push(rawReward);
+      if (rawId && rawPassword) {
+        const dedupeKey = crypto
+          .createHash('sha256')
+          .update(`${rawId.toLowerCase()}:${rawPassword}`)
+          .digest('hex');
+        unmatchedEntries.push({
+          raw_id: rawId,
+          raw_password: rawPassword,
+          raw_reward: rawReward,
+          raw_line: `${rawId}:${rawPassword}:${rawReward}`,
+          dedupe_key: dedupeKey,
+        });
+      }
       continue;
     }
 
@@ -615,6 +629,7 @@ export function importTftStockFromJson(entries = [], { mode = 'add', default_pri
 
   let addedEntries = 0;
   let duplicateSkipped = 0;
+  let unmatchedSaved = 0;
   const touchedChibiIds = new Set();
 
   db.exec('BEGIN IMMEDIATE');
@@ -627,6 +642,7 @@ export function importTftStockFromJson(entries = [], { mode = 'add', default_pri
       INSERT OR IGNORE INTO tft_stock_items (chibi_id, delivery_line, dedupe_key, status, created_at)
       VALUES (?, ?, ?, 'available', ?)
     `);
+    const deleteUnmatchedByKey = db.prepare('DELETE FROM tft_unmatched_stock WHERE dedupe_key = ?');
 
     for (const p of parsedItems) {
       const info = insertStock.run(p.chibi_id, p.delivery_line, p.dedupe_key, now);
@@ -635,6 +651,28 @@ export function importTftStockFromJson(entries = [], { mode = 'add', default_pri
         touchedChibiIds.add(p.chibi_id);
       } else {
         duplicateSkipped++;
+      }
+      // If this account was previously stuck in unmatched, remove it now that it's matched
+      deleteUnmatchedByKey.run(p.dedupe_key);
+    }
+
+    if (unmatchedEntries.length > 0) {
+      const existsInStock = db.prepare('SELECT 1 FROM tft_stock_items WHERE dedupe_key = ? LIMIT 1');
+      const insertUnmatched = db.prepare(`
+        INSERT OR IGNORE INTO tft_unmatched_stock (raw_id, raw_password, raw_reward, raw_line, dedupe_key, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const u of unmatchedEntries) {
+        if (existsInStock.get(u.dedupe_key)) continue;
+        const info = insertUnmatched.run(
+          u.raw_id,
+          u.raw_password,
+          u.raw_reward,
+          u.raw_line,
+          u.dedupe_key,
+          now
+        );
+        if (Number(info.changes || 0) > 0) unmatchedSaved++;
       }
     }
 
@@ -669,6 +707,7 @@ export function importTftStockFromJson(entries = [], { mode = 'add', default_pri
     unique_chibis_in_stock: inStockUnique,
     matched_details: [...matchLog.values()],
     unmatched,
+    unmatched_saved: unmatchedSaved,
     synced_at: now,
   };
 }
