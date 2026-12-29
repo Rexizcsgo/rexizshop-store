@@ -380,13 +380,47 @@ function orderedSubseqRatio(shortStr, longStr) {
   return i / shortStr.length;
 }
 
+function bestWordMatchScore(candWord, rawWords) {
+  let best = 0;
+  for (const rw of rawWords) {
+    if (!rw) continue;
+    if (rw === candWord) return 1.0;
+    const sim = levSim(rw, candWord);
+    if (sim > best) best = sim;
+    // Substring match for OCR-clipped prefix/suffix (e.g. "ark" in "dark", "pirit" in "spirit")
+    if (rw.length >= 3 && candWord.includes(rw)) {
+      const subScore = 0.72 + 0.28 * (rw.length / candWord.length);
+      if (subScore > best) best = subScore;
+    } else if (candWord.length >= 3 && rw.includes(candWord)) {
+      const subScore = 0.75 + 0.25 * (candWord.length / rw.length);
+      if (subScore > best) best = subScore;
+    }
+  }
+  return best;
+}
+
 export function fuzzyMatchTftChibi(rawReward, candidates) {
   const rawClean = stripChibiPrefix(rawReward);
   const rawCompact = compactAlphaNum(rawReward);
   if (!rawCompact || rawCompact.length < 3) return null;
 
-  const rawWords = rawClean.split(' ').filter(Boolean);
+  const rawWordsAll = rawClean.split(' ').filter(Boolean);
+  // Filter out 1-char OCR noise tokens (e.g. "L", "I", "E", "D") when longer tokens exist
+  const rawWordsClean = rawWordsAll.filter((w) => w.length >= 2);
+  const rawWords = rawWordsClean.length > 0 ? rawWordsClean : rawWordsAll;
   const rawLast = rawWords[rawWords.length - 1] || '';
+  const rawLast2 = rawWords.length >= 2 ? `${rawWords[rawWords.length - 2]} ${rawLast}` : '';
+
+  // Pre-count how many candidates share each 1-word / 2-word champion tail (e.g. "lee sin" -> unique!)
+  const tail1Counts = new Map();
+  const tail2Counts = new Map();
+  for (const c of candidates) {
+    const cw = stripChibiPrefix(c.name).split(' ').filter(Boolean);
+    const t1 = cw[cw.length - 1] || '';
+    const t2 = cw.length >= 2 ? `${cw[cw.length - 2]} ${t1}` : '';
+    if (t1) tail1Counts.set(t1, (tail1Counts.get(t1) || 0) + 1);
+    if (t2) tail2Counts.set(t2, (tail2Counts.get(t2) || 0) + 1);
+  }
 
   let best = null;
   for (const c of candidates) {
@@ -394,14 +428,40 @@ export function fuzzyMatchTftChibi(rawReward, candidates) {
       return { chibi: c, score: 1.0 };
     }
 
+    const candWords = stripChibiPrefix(c.name).split(' ').filter(Boolean);
+    const candTail1 = candWords[candWords.length - 1] || '';
+    const candTail2 = candWords.length >= 2 ? `${candWords[candWords.length - 2]} ${candTail1}` : '';
+
     const simCompact = levSim(rawCompact, c.compact);
     const shorter = rawCompact.length <= c.compact.length ? rawCompact : c.compact;
     const longer = rawCompact.length <= c.compact.length ? c.compact : rawCompact;
     const subseq = orderedSubseqRatio(shorter, longer);
     const lastSim = rawLast && c.lastWord ? levSim(rawLast, c.lastWord) : 0;
 
-    // Weighted score tuned for OCR-dropped letters (e.g. "CHB FRECAT INA" -> "Chibi Forecast Janna")
-    const score = simCompact * 0.52 + subseq * 0.28 + lastSim * 0.2;
+    // 1. Order-sensitive score (good for dropped letters in order)
+    const orderScore = simCompact * 0.52 + subseq * 0.28 + lastSim * 0.2;
+
+    // 2. Order-independent token-bag score (handles scrambled OCR like "L < Cosmic I ark Lux" or "Si Blossom pirit E Sett")
+    let bagScore = 0;
+    if (candWords.length > 0 && rawWords.length > 0) {
+      const wordScores = candWords.map((cw) => bestWordMatchScore(cw, rawWords));
+      const avgCand = wordScores.reduce((s, v) => s + v, 0) / wordScores.length;
+      const tailMatch =
+        candTail2 && rawLast2 && levSim(rawLast2, candTail2) >= 0.85
+          ? 1.0
+          : lastSim;
+      bagScore = avgCand * 0.72 + tailMatch * 0.28;
+    }
+
+    // 3. Unique champion-tail fallback (e.g. "Chibi I Lee Sin" when only 1 Mythic Lee Sin exists)
+    let uniqueTailScore = 0;
+    if (candTail2 && rawLast2 && levSim(rawLast2, candTail2) >= 0.88 && tail2Counts.get(candTail2) === 1) {
+      uniqueTailScore = 0.82;
+    } else if (candTail1 && rawLast && levSim(rawLast, candTail1) >= 0.9 && tail1Counts.get(candTail1) === 1) {
+      uniqueTailScore = 0.76;
+    }
+
+    const score = Math.max(orderScore, bagScore, uniqueTailScore);
     if (!best || score > best.score) {
       best = { chibi: c, score };
     }
