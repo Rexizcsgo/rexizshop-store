@@ -167,18 +167,31 @@ app.get('/api/health', (_req, res) => {
 
 function countFlashSaleOrdersToday(userId = null) {
   const thToday = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  // Only count tft_random giveaway Flash Sale orders toward the 1/day giveaway quota
+  // (regular TFT Chibis on sale like "Chibi Soul Fighter Gwen [FLASH SALE]" use their own real stock).
+  const chibiNames = new Set(
+    db
+      .prepare('SELECT LOWER(TRIM(name)) as n FROM tft_chibis')
+      .all()
+      .map((r) => r.n)
+  );
   const rows = userId
     ? db
         .prepare(
-          "SELECT created_at FROM orders WHERE user_id = ? AND status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
+          "SELECT item_title, created_at FROM orders WHERE user_id = ? AND status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
         )
         .all(userId)
     : db
         .prepare(
-          "SELECT created_at FROM orders WHERE status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
+          "SELECT item_title, created_at FROM orders WHERE status = 'completed' AND item_title LIKE '%[FLASH SALE]%'"
         )
         .all();
   return rows.filter((o) => {
+    const baseTitle = String(o.item_title || '')
+      .replace(/\s*\[FLASH SALE\]\s*$/i, '')
+      .trim()
+      .toLowerCase();
+    if (chibiNames.has(baseTitle)) return false;
     const d = new Date(o.created_at);
     if (Number.isNaN(d.getTime())) return false;
     return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10) === thToday;
@@ -791,30 +804,10 @@ app.post('/api/tft/buy', requireUser, adminActionLimiter, (req, res) => {
             it?.game === 'tft' &&
             String(it.ref_id) === String(chibi.id)
         );
-        const matchUseTimer = match ? (match.use_timer !== undefined ? Boolean(match.use_timer) : true) : true;
+        const matchUseTimer = match && typeof match.use_timer === 'boolean' ? match.use_timer : false;
         const matchIsLive = match && (!matchUseTimer || isFlashSaleLiveNow(fsCfg));
         const sp = matchIsLive ? Math.round(Number(match?.sale_price || 0)) : 0;
         if (Number.isFinite(sp) && sp > 0 && (effectivePrice <= 0 || sp < effectivePrice)) {
-          const dailyTotalLimit = Math.max(0, Math.round(Number(fsCfg.daily_total_limit ?? 1)));
-          if (dailyTotalLimit > 0) {
-            const totalUsedToday = countFlashSaleOrdersToday();
-            if (totalUsedToday >= dailyTotalLimit) {
-              db.exec('ROLLBACK');
-              return res.status(409).json({
-                error: 'ขออภัย สินค้าหมดแล้ว',
-              });
-            }
-          }
-          const dailyLimit = Math.max(0, Math.round(Number(fsCfg.daily_limit_per_user ?? 1)));
-          if (dailyLimit > 0) {
-            const usedToday = countFlashSaleOrdersToday(req.user.id);
-            if (usedToday >= dailyLimit) {
-              db.exec('ROLLBACK');
-              return res.status(400).json({
-                error: `คุณใช้สิทธิ์ซื้อราคา Flash Sale ครบกำหนดวันนี้แล้ว (จำกัด ${dailyLimit} สิทธิ์/คน/วัน)`,
-              });
-            }
-          }
           effectivePrice = sp;
           appliedFlashSale = true;
         }
